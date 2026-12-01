@@ -214,6 +214,35 @@ func printPluginInstallationState(item cp.PluginInstallation) {
 	}
 }
 
+// packages lists the registered packages.
+func (w *pluginManagerWriter) packages() ([]cp.PluginPackage, error) {
+	r, err := w.client.ListPluginPackagesWithResponse(w.ctx)
+	if err != nil {
+		return nil, errors.Wrap(err, "failed to list plugin packages")
+	} else if r.StatusCode() != http.StatusOK || r.JSON200 == nil {
+		return nil, pluginManagerError("list plugin packages", r.StatusCode(), r.Body, "")
+	}
+	return r.JSON200.Items, nil
+}
+
+// registerPackage registers the package a registration manifest (JSON)
+// describes under the digest of its package manifest.
+func (w *pluginManagerWriter) registerPackage(manifest json.RawMessage, digest string) (cp.PluginPackage, error) {
+	body := cp.PluginPackagePush{ExpectedRevision: w.revision, Reason: w.reason, ManifestSha256: digest, Manifest: manifest}
+	r, err := w.client.PushPluginPackageWithResponse(w.ctx, &cp.PushPluginPackageParams{IdempotencyKey: pluginManagerIdempotencyKey(http.MethodPost, "/plugin-packages", body)}, body)
+	if err != nil {
+		return cp.PluginPackage{}, errors.Wrap(err, "failed to register the package")
+	} else if r.StatusCode() != http.StatusCreated || r.JSON201 == nil {
+		return cp.PluginPackage{}, pluginManagerError("register package "+digest, r.StatusCode(), r.Body, "")
+	}
+	state := fmt.Sprintf("Package %s %s (%s) registered", r.JSON201.PluginId, r.JSON201.Version, r.JSON201.ManifestSha256)
+	if r.JSON201.Revision != nil {
+		state += fmt.Sprintf(", revision %d", *r.JSON201.Revision)
+	}
+	successMessageF("%s.", state)
+	return *r.JSON201, nil
+}
+
 func (w *pluginManagerWriter) create(body cp.PluginInstallationCreate) (cp.PluginInstallation, error) {
 	body.ExpectedRevision, body.Reason = w.revision, w.reason
 	params := &cp.CreatePluginInstallationParams{IdempotencyKey: pluginManagerIdempotencyKey(http.MethodPost, "/plugin-installations", body)}
@@ -399,19 +428,11 @@ the package by it. Registering the same digest with the same manifest again chan
 			return err
 		}
 		digest, _ := cmd.Flags().GetString(pluginManagerManifestSHA256Flag)
-		body := cp.PluginPackagePush{ExpectedRevision: w.revision, Reason: w.reason, ManifestSha256: digest, Manifest: manifest}
-		r, err := w.client.PushPluginPackageWithResponse(w.ctx, &cp.PushPluginPackageParams{IdempotencyKey: pluginManagerIdempotencyKey(http.MethodPost, "/plugin-packages", body)}, body)
+		registered, err := w.registerPackage(manifest, digest)
 		if err != nil {
-			return errors.Wrap(err, "failed to register the package")
-		} else if r.StatusCode() != http.StatusCreated || r.JSON201 == nil {
-			return pluginManagerError("register package "+digest, r.StatusCode(), r.Body, "")
+			return err
 		}
-		state := fmt.Sprintf("Package %s %s (%s) registered", r.JSON201.PluginId, r.JSON201.Version, r.JSON201.ManifestSha256)
-		if r.JSON201.Revision != nil {
-			state += fmt.Sprintf(", revision %d", *r.JSON201.Revision)
-		}
-		successMessageF("%s.", state)
-		return writePluginManagerResult(cmd, *r.JSON201)
+		return writePluginManagerResult(cmd, registered)
 	},
 }
 
@@ -527,14 +548,12 @@ func identityRecorded(item cp.PluginInstallation, serviceUser, admissionChecker 
 // recordedInstallation finds the installation of the package's plugin that
 // an earlier install recorded, or nil when there is none to resume.
 func (w *pluginManagerWriter) recordedInstallation(digest string) (*cp.PluginInstallation, error) {
-	r, err := w.client.ListPluginPackagesWithResponse(w.ctx)
+	packages, err := w.packages()
 	if err != nil {
-		return nil, errors.Wrap(err, "failed to list plugin packages")
-	} else if r.StatusCode() != http.StatusOK || r.JSON200 == nil {
-		return nil, pluginManagerError("list plugin packages", r.StatusCode(), r.Body, "")
+		return nil, err
 	}
 	pluginId := ""
-	for _, item := range r.JSON200.Items {
+	for _, item := range packages {
 		if item.ManifestSha256 == digest {
 			pluginId = item.PluginId
 		}
