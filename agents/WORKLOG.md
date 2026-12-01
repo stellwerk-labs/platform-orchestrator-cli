@@ -133,3 +133,7 @@ runtime, schema, dependency or version changes. Focused documentation checks cov
 text, links, file hashes and applicable generator templates; the full functional
 suite was not rerun because the qualified application code is unchanged.
 See DECISIONS.md and LEARNINGS.md for scope and documentation maintenance guidance.
+
+## 2026-12-01: Plugin installation as plan and apply
+
+Added `octl plugin-manager plan` and `apply`. A first commit moved the inputs of registering a package and creating identities from command flags to arguments, with unchanged behaviour; the feature commit reuses those functions. Tests run the commands against the Plugin Manager and IAM fakes and against a kubectl and helm stub on PATH, with a sample chart that follows the plugin chart contract; released chart archives are read on request through `OCTL_TEST_PLUGIN_CHARTS`. The full test suite, the pinned golangci-lint 2.11.4 with Go 1.26.11, `go mod tidy` and the build passed. No dependency, API snapshot or workflow changed. Not run: a real cluster, a real Core and a real registry. See DECISIONS.md and LEARNINGS.md.

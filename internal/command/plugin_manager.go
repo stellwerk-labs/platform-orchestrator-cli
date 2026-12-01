@@ -237,7 +237,8 @@ func (w *pluginManagerWriter) registerPackage(manifest json.RawMessage, digest s
 	}
 	state := fmt.Sprintf("Package %s %s (%s) registered", r.JSON201.PluginId, r.JSON201.Version, r.JSON201.ManifestSha256)
 	if r.JSON201.Revision != nil {
-		state += fmt.Sprintf(", revision %d", *r.JSON201.Revision)
+		w.revision = *r.JSON201.Revision
+		state += fmt.Sprintf(", revision %d", w.revision)
 	}
 	successMessageF("%s.", state)
 	return *r.JSON201, nil

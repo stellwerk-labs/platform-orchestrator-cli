@@ -1,6 +1,7 @@
 package command
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -96,6 +97,9 @@ type pluginManagerServer struct {
 	iam *iamServer
 	// hostDisabled answers every request with 404 plugin_host_disabled.
 	hostDisabled bool
+	// refuse answers a write, named like "POST /plugin-packages", with this
+	// error code instead of applying it.
+	refuse map[string]string
 
 	requests []pmRequest
 	replays  int
@@ -222,6 +226,10 @@ func (f *pluginManagerServer) serveHTTP(w http.ResponseWriter, r *http.Request) 
 		pmWriteJSON(f.t, w, http.StatusConflict, pmError(pluginRevisionConflict, fmt.Sprintf("The Plugin Manager is at revision %d, not at the expected revision %d. Read the current state and retry.", f.revision, int64(expected))))
 		return
 	}
+	if code, refused := f.refuse[request.String()]; refused {
+		pmWriteJSON(f.t, w, http.StatusConflict, pmError(code, "The fake was told to refuse this request."))
+		return
+	}
 	status, answer, changed := f.mutate(r, raw)
 	if status/100 != 2 {
 		pmWriteJSON(f.t, w, status, answer)
@@ -296,9 +304,10 @@ func (f *pluginManagerServer) mutate(r *http.Request, raw []byte) (int, any, boo
 				return http.StatusCreated, &f.packages[i], false
 			}
 		}
-		var manifest struct{ PluginId, Version string }
+		// A real registration manifest names the plugin "id".
+		var manifest struct{ Id, PluginId, Version string }
 		f.decode(body.Manifest, &manifest)
-		f.packages = append(f.packages, cp.PluginPackage{ManifestSha256: body.ManifestSha256, PluginId: manifest.PluginId, Version: manifest.Version, Manifest: body.Manifest})
+		f.packages = append(f.packages, cp.PluginPackage{ManifestSha256: body.ManifestSha256, PluginId: cmp.Or(manifest.Id, manifest.PluginId), Version: manifest.Version, Manifest: body.Manifest})
 		return http.StatusCreated, &f.packages[len(f.packages)-1], true
 	}
 	if parts[0] == "plugin-entitlement-bundles" {

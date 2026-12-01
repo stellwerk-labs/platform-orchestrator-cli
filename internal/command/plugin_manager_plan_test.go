@@ -1,0 +1,605 @@
+package command
+
+import (
+	"archive/tar"
+	"bytes"
+	"compress/gzip"
+	"context"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/require"
+	"sigs.k8s.io/yaml"
+
+	cp "github.com/stellwerk-labs/platform-orchestrator-cli/clients/platform-orchestrator-cp"
+)
+
+const (
+	pmPlanCmd  = "plan"
+	pmApplyCmd = "apply"
+
+	// The site of the stub cluster.
+	stubContext       = "reference"
+	stubLaptopContext = "laptop"
+	stubCoreNamespace = "platform-orchestrator"
+	stubNamespace     = "stellwerk-plugins"
+	stubConsoleOrigin = "https://console.example.test"
+	stubGatewayClass  = "envoy"
+	stubUIIssuer      = "console-issuer"
+	stubPluginCA      = "plugin-ca"
+	stubUIHost        = "sample.plugins.example.test"
+	stubSecrets       = stubNamespace + "/secrets/"
+	stubClusterIssuer = "_/clusterissuers.cert-manager.io/"
+	stubGateways      = stubCoreNamespace + "/gateways.gateway.networking.k8s.io/_list"
+	stubOpenID        = "raw/.well-known/openid-configuration"
+
+	// The sample chart follows the plugin chart contract.
+	sampleChart         = "sample-plugin"
+	sampleChartVersion  = "1.2.3-rc.1"
+	samplePlugin        = "dev.example.sample"
+	samplePluginVersion = "1.2.3"
+	samplePackage       = "5555555555555555555555555555555555555555555555555555555555555555"
+	sampleBackend       = "https://sample-plugin-runtime.stellwerk-plugins.svc:8443"
+	sampleAudience      = "platform-orchestrator-plugin-workload"
+	samplePullSecret    = sampleChart + "-images"
+	sampleOCIReference  = "oci://registry.example.test/charts/sample-plugin@sha256:" + samplePackage
+
+	kubectlInContext = "kubectl --context " + stubContext + " "
+)
+
+// stubTool is kubectl and helm for tests: a cluster made of files under
+// $STUB_CLUSTER.
+//
+//	calls                                  every call, one per line
+//	fail                                   a call that contains this text fails
+//	current-context, get-contexts          the kubeconfig
+//	chart.tgz                              what 'helm pull' delivers
+//	<context>/<namespace or _>/<resource>/<name>   an object; the content is its JSON
+//	<context>/<namespace or _>/<resource>/_list    what listing the resource answers
+//	<context>/raw/<path>                   what 'kubectl get --raw <path>' answers
+//	<context>/helm-list, helm-values       what 'helm list' and 'helm get values' answer
+//
+// A call without the context of a cluster finds nothing and fails, so every
+// test also proves that the context is passed.
+const stubTool = `#!/bin/sh
+tool=$(basename "$0")
+echo "$tool $*" >> "$STUB_CLUSTER/calls"
+if [ -e "$STUB_CLUSTER/fail" ]; then
+  case "$tool $*" in *"$(cat "$STUB_CLUSTER/fail")"*) echo "error: the stub was told to fail" >&2; exit 1 ;; esac
+fi
+case "$tool $1" in
+  "kubectl config") cat "$STUB_CLUSTER/$2"; exit ;;
+  "helm pull") cp "$STUB_CLUSTER/chart.tgz" "$4/"; exit ;;
+esac
+context=; previous=
+for arg in "$@"; do
+  case "$previous" in --context|--kube-context) context=$arg ;; esac
+  previous=$arg
+done
+root="$STUB_CLUSTER/$context"
+if [ -z "$context" ] || [ ! -d "$root" ]; then
+  echo "error: $tool was called without the context of a cluster: $*" >&2; exit 64
+fi
+case "$tool" in
+  kubectl)
+    shift 2
+    namespace=_
+    if [ "$1" = -n ]; then namespace=$2; shift 2; fi
+    [ "$1" = get ] || exit 0
+    if [ "$2" = --raw ]; then cat "$root/raw$3"; exit; fi
+    resource=$2; name=$3
+    [ "$name" = -o ] && name=_list
+    file="$root/$namespace/$resource/$name"
+    if [ -e "$file" ]; then
+      case "$*" in *"-o json") cat "$file" ;; *) echo "$resource/$name" ;; esac
+    elif [ "$name" = _list ]; then
+      echo '{"items":[]}'
+    else
+      echo "Error from server (NotFound): $resource \"$name\" not found" >&2; exit 1
+    fi ;;
+  helm)
+    case "$1 $2" in
+      "list "*) cat "$root/helm-list" 2>/dev/null || echo '[]' ;;
+      "get values") cat "$root/helm-values" ;;
+    esac ;;
+esac
+`
+
+// stubSite is what a site ready for the sample plugin has in its cluster.
+var stubSite = map[string]string{
+	stubOpenID: `{"issuer":"` + pmTestIssuer + `"}`,
+	stubCoreNamespace + "/configmaps/_list": `{"items":[
+		{"data":{"SERVER_BASE_URL":"https://api.example.test","UI_HOST_URL":"` + stubConsoleOrigin + `"}},
+		{"data":{"SERVER_BASE_URL":"https://api.example.test","UI_HOST_URL":"` + stubConsoleOrigin + `"}},
+		{"data":{"BASE_URL":"https://api.example.test"}}]}`,
+	stubGateways: `{"items":[
+		{"metadata":{"name":"platform-orchestrator-backend-gateway"},"spec":{"gatewayClassName":"` + stubGatewayClass + `","listeners":[{"tls":{"certificateRefs":[{"name":"api-tls"}]}}]}},
+		{"metadata":{"name":"platform-orchestrator-frontend-gateway"},"spec":{"gatewayClassName":"` + stubGatewayClass + `","listeners":[{"name":"http"},{"name":"https","tls":{"certificateRefs":[{"name":"console-tls"}]}}]}}]}`,
+	stubCoreNamespace + "/certificates.cert-manager.io/console-tls":                 `{"spec":{"issuerRef":{"name":"` + stubUIIssuer + `","kind":"ClusterIssuer"}}}`,
+	"_/namespaces/" + stubNamespace:                                                 "",
+	stubSecrets + samplePullSecret:                                                  "",
+	stubSecrets + pluginGatewayPublicKeySecret:                                      "",
+	stubSecrets + pluginCoreAPICASecret:                                             "",
+	"_/customresourcedefinitions.apiextensions.k8s.io/certificates.cert-manager.io": "",
+	"_/customresourcedefinitions.apiextensions.k8s.io/clusters.postgresql.cnpg.io":  "",
+	stubClusterIssuer + stubPluginCA:                                                "",
+	stubClusterIssuer + stubUIIssuer:                                                "",
+	"_/gatewayclasses.gateway.networking.k8s.io/" + stubGatewayClass:                "",
+}
+
+type stubCluster struct {
+	t   *testing.T
+	dir string
+}
+
+// newStubCluster puts the stub kubectl and helm first on PATH and gives them
+// the reference cluster, which is also the current context.
+func newStubCluster(t *testing.T) *stubCluster {
+	t.Helper()
+	c := &stubCluster{t: t, dir: t.TempDir()}
+	for _, tool := range []string{"kubectl", "helm"} {
+		c.write("bin/"+tool, stubTool)
+		require.NoError(t, os.Chmod(filepath.Join(c.dir, "bin", tool), 0o700)) //nolint:gosec // G302: the stub must be executable
+	}
+	t.Setenv("PATH", filepath.Join(c.dir, "bin")+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("STUB_CLUSTER", c.dir)
+	c.write("get-contexts", stubContext+"\n"+stubLaptopContext+"\n")
+	c.write("current-context", stubContext+"\n")
+	for object, content := range stubSite {
+		c.put(object, content)
+	}
+	return c
+}
+
+func (c *stubCluster) write(path, content string) {
+	c.t.Helper()
+	path = filepath.Join(c.dir, path)
+	require.NoError(c.t, os.MkdirAll(filepath.Dir(path), 0o700))
+	require.NoError(c.t, os.WriteFile(path, []byte(content), 0o600)) //nolint:gosec // G703: a path inside the test's own directory
+}
+
+// put creates or replaces an object of the reference cluster.
+func (c *stubCluster) put(object, content string) { c.write(stubContext+"/"+object, content) }
+
+func (c *stubCluster) remove(object string) {
+	c.t.Helper()
+	require.NoError(c.t, os.Remove(filepath.Join(c.dir, stubContext, object)))
+}
+
+// failing makes every call that contains the text fail; "" heals.
+func (c *stubCluster) failing(call string) {
+	c.t.Helper()
+	if call == "" {
+		require.NoError(c.t, os.Remove(filepath.Join(c.dir, "fail")))
+		return
+	}
+	c.write("fail", call)
+}
+
+// calls returns the calls since the last time it was asked.
+func (c *stubCluster) calls() []string {
+	c.t.Helper()
+	log := filepath.Join(c.dir, "calls")
+	if _, err := os.Stat(log); os.IsNotExist(err) {
+		return nil
+	}
+	calls := strings.Split(strings.TrimSpace(readTestFile(c.t, log)), "\n")
+	require.NoError(c.t, os.Remove(log))
+	return calls
+}
+
+func readTestFile(t *testing.T, path string) string {
+	t.Helper()
+	raw, err := os.ReadFile(path) //nolint:gosec // G304: a file the test itself named
+	require.NoError(t, err)
+	return string(raw)
+}
+
+var sampleChartFiles = map[string]string{
+	pluginChartMetadataFile: "apiVersion: v2\nname: " + sampleChart + "\nversion: " + sampleChartVersion + `
+dependencies:
+- alias: runtime
+  name: native-plugin-runtime
+  version: '>=0.2.0-0 <0.3.0'
+`,
+	pluginChartValuesFile: `runtime:
+  installationId: ""
+  workloadIdentity:
+    audience: ` + sampleAudience + `
+  ui:
+    enabled: true
+  plugin:
+    id: ` + samplePlugin + `
+    version: ` + samplePluginVersion + `
+    port: 8443
+  package:
+    manifestSHA256: "` + samplePackage + "\"\n",
+	pluginChartManifestFile: `{"id":"` + samplePlugin + `","version":"` + samplePluginVersion + `"}`,
+}
+
+// writeSampleChart writes the sample chart as a directory. A replacement
+// changes one of its files; an empty one removes it.
+func writeSampleChart(t *testing.T, replace map[string]string) string {
+	t.Helper()
+	dir := filepath.Join(t.TempDir(), sampleChart)
+	for name, content := range sampleChartFiles {
+		if replacement, replaced := replace[name]; replaced {
+			content = replacement
+		}
+		if content == "" {
+			continue
+		}
+		require.NoError(t, os.MkdirAll(filepath.Dir(filepath.Join(dir, name)), 0o700))
+		require.NoError(t, os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600))
+	}
+	return dir
+}
+
+// archiveSampleChart packs the sample chart the way 'helm package' does.
+func archiveSampleChart(t *testing.T) string {
+	t.Helper()
+	var packed bytes.Buffer
+	zipped := gzip.NewWriter(&packed)
+	archive := tar.NewWriter(zipped)
+	for name, content := range sampleChartFiles {
+		require.NoError(t, archive.WriteHeader(&tar.Header{Name: sampleChart + "/" + name, Mode: 0o600, Size: int64(len(content))}))
+		_, err := archive.Write([]byte(content))
+		require.NoError(t, err)
+	}
+	require.NoError(t, archive.Close())
+	require.NoError(t, zipped.Close())
+	return writeTestFile(t, sampleChart+"-"+sampleChartVersion+".tgz", packed.String())
+}
+
+// pmPlan plans the sample plugin's installation from a chart.
+func pmPlan(t *testing.T, ctx context.Context, chart string, extra ...string) (installPlan, string, error) {
+	t.Helper()
+	stdout, stderr, err := pmRun(ctx, append([]string{pmTestCmd, pmPlanCmd, chart, "--" + pluginPlanUIHostFlag, stubUIHost, "--" + pluginPlanPluginCAIssuerFlag, stubPluginCA}, extra...)...)
+	var plan installPlan
+	if err == nil {
+		require.NoError(t, yaml.Unmarshal([]byte(stdout), &plan))
+	}
+	return plan, stderr, err
+}
+
+func planCheckNamed(t *testing.T, plan installPlan, name string) planCheck {
+	t.Helper()
+	for _, check := range plan.Checks {
+		if check.Name == name {
+			return check
+		}
+	}
+	require.Fail(t, "the plan has no check "+name)
+	return planCheck{}
+}
+
+// pmOtherInstallation gives Core an installation of another plugin, whose
+// admission checker the next plugin reuses.
+func pmOtherInstallation(fixture *pluginManagerServer) uuid.UUID {
+	checker := uuid.MustParse(pmTestAdmissionChecker)
+	fixture.installations = append(fixture.installations, &cp.PluginInstallation{InstallationId: uuid.New(), PluginId: pmTestPlugin, PackageSha256: pmTestPackage,
+		State: cp.PluginInstallationStateActive, BackendUrl: pmTestBackend, AdmissionCheckerId: &checker, Organizations: []cp.PluginEnablement{}})
+	return checker
+}
+
+func TestPlanDescribesTheInstallationFromTheChartAndTheCluster(t *testing.T) {
+	fixture, ctx := newPluginManagerServer(t)
+	cluster := newStubCluster(t)
+	checker := pmOtherInstallation(fixture)
+	chart := writeSampleChart(t, nil)
+	file := filepath.Join(t.TempDir(), "plan.yaml")
+
+	stdout, stderr, err := pmRun(ctx, pmTestCmd, pmPlanCmd, chart, "--"+pluginPlanUIHostFlag, stubUIHost, "--"+pluginPlanPluginCAIssuerFlag, stubPluginCA, "--"+pluginPlanOutFlag, file)
+	require.NoError(t, err)
+	require.Empty(t, stdout)
+	require.Contains(t, stderr, "Plan written to "+file+". Review it, then run 'octl plugin-manager apply "+file+" --reason <text>'.")
+	info, err := os.Stat(file)
+	require.NoError(t, err)
+	require.Equal(t, os.FileMode(0o600), info.Mode().Perm())
+	plan, err := readInstallPlan(file)
+	require.NoError(t, err)
+
+	ok := func(name, detail string) planCheck { return planCheck{Name: name, OK: true, Detail: detail} }
+	require.Equal(t, installPlan{
+		SchemaVersion: 1, CoreAPIURL: os.Getenv("PO_API_URL"), KubeContext: stubContext,
+		Chart:   planChart{Reference: chart, Name: sampleChart, Version: sampleChartVersion},
+		Plugin:  planPlugin{ID: samplePlugin, Version: samplePluginVersion, ManifestSHA256: samplePackage},
+		Release: sampleChart, Namespace: stubNamespace, BackendURL: sampleBackend, UIOrigin: "https://" + stubUIHost,
+		Identities: planIdentities{WorkloadIssuer: pmTestIssuer, ServiceAccount: "sample-plugin-runtime", Audience: sampleAudience, AdmissionCheckerID: checker.String()},
+		SiteValues: map[string]any{
+			"backendTLS": map[string]any{"issuerRef": map[string]any{"name": stubPluginCA}},
+			"runtime": map[string]any{
+				"images":           map[string]any{"pullSecrets": []any{map[string]any{"name": samplePullSecret}}},
+				"workloadIdentity": map[string]any{"gateway": map[string]any{"url": os.Getenv("PO_API_URL")}},
+				"ui": map[string]any{
+					"consoleOrigin": stubConsoleOrigin,
+					"gateway":       map[string]any{"className": stubGatewayClass, "hostname": stubUIHost, "issuerName": stubUIIssuer},
+				},
+			},
+		},
+		Checks: []planCheck{
+			ok(checkPluginManager, "the Plugin Manager answers and the plugin host is on"),
+			ok(checkChart, "sample-plugin 1.2.3-rc.1 follows the plugin chart contract"),
+			ok(checkNamespace, "namespaces stellwerk-plugins"),
+			ok(checkPullSecret, "secrets sample-plugin-images"),
+			ok(checkGatewayPublicKey, "secrets plugin-gateway-public-key-v1"),
+			ok(checkCoreAPICA, "secrets core-api-ca-v1"),
+			ok(checkCertManager, "customresourcedefinitions.apiextensions.k8s.io certificates.cert-manager.io"),
+			ok(checkCloudNativePG, "customresourcedefinitions.apiextensions.k8s.io clusters.postgresql.cnpg.io"),
+			ok(checkPluginCAIssuer, "clusterissuers.cert-manager.io plugin-ca"),
+			ok(checkUIIssuer, "clusterissuers.cert-manager.io console-issuer"),
+			ok(checkGatewayClass, "gatewayclasses.gateway.networking.k8s.io envoy"),
+			ok(checkInstallation, "dev.example.sample has no installation"),
+		},
+	}, plan)
+
+	require.Equal(t, []string{pmTestGetInstallations}, fixture.requestLines(), "the plan reads Core and changes nothing")
+	require.Empty(t, fixture.iam.requestLines())
+	calls := cluster.calls()
+	require.Equal(t, "kubectl config current-context", calls[0])
+	require.Equal(t, []string{
+		kubectlInContext + "get --raw /.well-known/openid-configuration",
+		kubectlInContext + "-n platform-orchestrator get configmaps -o json",
+		kubectlInContext + "-n platform-orchestrator get gateways.gateway.networking.k8s.io -o json",
+		kubectlInContext + "-n platform-orchestrator get certificates.cert-manager.io console-tls -o json",
+	}, calls[1:5])
+	for _, call := range calls[5:] {
+		require.Regexp(t, "^"+kubectlInContext+`(-n stellwerk-plugins )?get \S+ \S+ -o name$`, call, "a check only reads, in the plan's context")
+	}
+}
+
+func TestPlanReadsAChartArchiveAndAPinnedOCIReference(t *testing.T) {
+	_, ctx := newPluginManagerServer(t)
+	cluster := newStubCluster(t)
+	archive := archiveSampleChart(t)
+
+	fromArchive, _, err := pmPlan(t, ctx, archive)
+	require.NoError(t, err)
+	require.Equal(t, planChart{Reference: archive, Name: sampleChart, Version: sampleChartVersion}, fromArchive.Chart)
+	require.Equal(t, planPlugin{ID: samplePlugin, Version: samplePluginVersion, ManifestSHA256: samplePackage}, fromArchive.Plugin)
+	cluster.calls()
+
+	cluster.write("chart.tgz", readTestFile(t, archive))
+	fromRegistry, _, err := pmPlan(t, ctx, sampleOCIReference)
+	require.NoError(t, err)
+	require.Regexp(t, "^helm pull "+sampleOCIReference+" --destination ", cluster.calls()[0])
+	require.Equal(t, sampleOCIReference, fromRegistry.Chart.Reference)
+	fromRegistry.Chart.Reference = archive
+	require.Equal(t, fromArchive, fromRegistry, "the registry delivers the same chart")
+
+	_, _, err = pmPlan(t, ctx, "oci://registry.example.test/charts/sample-plugin:1.2.3")
+	require.EqualError(t, err, "chart reference oci://registry.example.test/charts/sample-plugin:1.2.3 is not pinned by digest: a tag can move between plan and apply, use oci://<registry>/<chart>@sha256:<digest>")
+	require.Empty(t, cluster.calls(), "an unpinned reference is never pulled")
+}
+
+func TestPlanFlagsOverrideWhatTheClusterSays(t *testing.T) {
+	_, ctx := newPluginManagerServer(t)
+	cluster := newStubCluster(t)
+	// The laptop context has no objects: nothing below is read from the reference cluster.
+	cluster.write(stubLaptopContext+"/empty", "")
+
+	plan, _, err := pmPlan(t, ctx, writeSampleChart(t, nil),
+		"--"+pluginPlanKubeContextFlag, stubLaptopContext, "--"+pluginPlanNamespaceFlag, "plugins", "--"+pluginPlanReleaseFlag, "sample",
+		"--"+pluginPlanPullSecretFlag, "registry-credentials", "--"+pluginManagerWorkloadIssuerFlag, "https://issuer.example.test",
+		"--"+pluginPlanConsoleOriginFlag, "https://console.other.test", "--"+pluginPlanGatewayClassFlag, "cilium", "--"+pluginPlanUIIssuerFlag, "letsencrypt")
+	require.NoError(t, err)
+	require.Equal(t, stubLaptopContext, plan.KubeContext)
+	require.Equal(t, "sample", plan.Release)
+	require.Equal(t, "plugins", plan.Namespace)
+	require.Equal(t, "https://sample-runtime.plugins.svc:8443", plan.BackendURL)
+	require.Equal(t, planIdentities{WorkloadIssuer: "https://issuer.example.test", ServiceAccount: "sample-runtime", Audience: sampleAudience}, plan.Identities)
+	runtime := plan.SiteValues["runtime"].(map[string]any)
+	require.Equal(t, map[string]any{"pullSecrets": []any{map[string]any{"name": "registry-credentials"}}}, runtime["images"])
+	require.Equal(t, map[string]any{
+		"consoleOrigin": "https://console.other.test",
+		"gateway":       map[string]any{"className": "cilium", "hostname": stubUIHost, "issuerName": "letsencrypt"},
+	}, runtime["ui"])
+	for _, call := range cluster.calls() {
+		require.Regexp(t, `^kubectl --context laptop (-n plugins )?get \S+ \S+ -o name$`, call, "only the checks read the cluster, in the named context")
+	}
+}
+
+func TestPlanNamesTheFlagForWhatItCannotDiscover(t *testing.T) {
+	_, ctx := newPluginManagerServer(t)
+	chart := writeSampleChart(t, nil)
+	gateway := func(spec string) string {
+		return `{"items":[{"metadata":{"name":"platform-orchestrator-frontend-gateway"},"spec":` + spec + `}]}`
+	}
+	for name, test := range map[string]struct {
+		object, content string
+		want            string
+	}{
+		"no issuer discovery": {object: stubOpenID, content: "{}",
+			want: "cannot discover the ServiceAccount token issuer; name it with --workload-issuer: the cluster's OpenID configuration names no issuer"},
+		"no Console origin": {object: stubCoreNamespace + "/configmaps/_list", content: `{"items":[{"data":{"PORT":"8080"}}]}`,
+			want: "cannot discover the Console origin; name it with --console-origin: no ConfigMap in namespace platform-orchestrator has the key UI_HOST_URL"},
+		"two Console origins": {object: stubCoreNamespace + "/configmaps/_list", content: `{"items":[{"data":{"UI_HOST_URL":"https://a.test"}},{"data":{"UI_HOST_URL":"https://b.test/"}}]}`,
+			want: "cannot discover the Console origin; name it with --console-origin: the ConfigMaps in namespace platform-orchestrator disagree on UI_HOST_URL: https://a.test, https://b.test"},
+		"no Console Gateway": {object: stubGateways, content: `{"items":[]}`,
+			want: "cannot discover the GatewayClass; name it with --gateway-class: namespace platform-orchestrator has 0 Gateways named *-frontend-gateway with a class, expected one"},
+		"Console Gateway without TLS": {object: stubGateways, content: gateway(`{"gatewayClassName":"envoy","listeners":[{"name":"http"}]}`),
+			want: "cannot discover the issuer of the UI certificate; name it with --ui-issuer: the Console Gateway terminates TLS without a certificate reference"},
+		"namespaced issuer": {object: stubCoreNamespace + "/certificates.cert-manager.io/console-tls", content: `{"spec":{"issuerRef":{"name":"local","kind":"Issuer"}}}`,
+			want: `cannot discover the issuer of the UI certificate; name it with --ui-issuer: certificate console-tls is issued by Issuer "local", not by a ClusterIssuer the plugin namespace can use`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			newStubCluster(t).put(test.object, test.content)
+			_, _, err := pmPlan(t, ctx, chart)
+			require.EqualError(t, err, test.want)
+		})
+	}
+
+	t.Run("no current context", func(t *testing.T) {
+		cluster := newStubCluster(t)
+		require.NoError(t, os.Remove(filepath.Join(cluster.dir, "current-context")))
+		_, _, err := pmPlan(t, ctx, chart)
+		require.ErrorContains(t, err, "cannot tell the current kube context; name one with --kube-context: kubectl config current-context: ")
+	})
+}
+
+func TestPlanRefusesAChartOutsideTheContract(t *testing.T) {
+	_, ctx := newPluginManagerServer(t)
+	cluster := newStubCluster(t)
+	for name, test := range map[string]struct {
+		replace map[string]string
+		want    string
+	}{
+		"no registration manifest": {replace: map[string]string{pluginChartManifestFile: ""}, want: "files/registration-manifest.json is missing"},
+		"manifest is not JSON":     {replace: map[string]string{pluginChartManifestFile: "id: sample"}, want: "files/registration-manifest.json is not JSON"},
+		"no runtime alias": {replace: map[string]string{pluginChartMetadataFile: "name: sample-plugin\nversion: 1.2.3\ndependencies:\n- name: native-plugin-runtime\n"},
+			want: "Chart.yaml has no dependency with the alias runtime"},
+		"values of another kind of chart": {replace: map[string]string{pluginChartValuesFile: "replicaCount: 1\nruntime:\n  package:\n    manifestSHA256: abc\n"},
+			want: "values.yaml lacks runtime.plugin.id; values.yaml lacks runtime.plugin.version; values.yaml lacks runtime.plugin.port; " +
+				"values.yaml has no runtime.package.manifestSHA256 of 64 hex characters; values.yaml lacks runtime.workloadIdentity.audience; values.yaml lacks runtime.ui.enabled"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			chart := writeSampleChart(t, test.replace)
+			_, _, err := pmPlan(t, ctx, chart)
+			require.EqualError(t, err, "chart "+chart+" does not follow the plugin chart contract: "+test.want)
+		})
+	}
+
+	_, _, err := pmPlan(t, ctx, writeTestFile(t, "notes.txt", "not a chart"))
+	require.ErrorContains(t, err, "is neither a chart directory nor a chart archive (.tgz)")
+	require.Empty(t, cluster.calls(), "a refused chart reads nothing from the cluster")
+}
+
+func TestPlanRequiresWhatItCannotDiscoverSafely(t *testing.T) {
+	_, ctx := newPluginManagerServer(t)
+	newStubCluster(t)
+
+	_, _, err := pmRun(ctx, pmTestCmd, pmPlanCmd, writeSampleChart(t, nil), "--"+pluginPlanUIHostFlag, stubUIHost)
+	require.ErrorContains(t, err, `required flag(s) "plugin-ca-issuer" not set`)
+
+	_, _, err = pmRun(ctx, pmTestCmd, pmPlanCmd, writeSampleChart(t, nil), "--"+pluginPlanPluginCAIssuerFlag, stubPluginCA)
+	require.EqualError(t, err, "chart sample-plugin serves a UI: name its host with --ui-host")
+}
+
+func TestPlanForAChartWithoutUINeedsNoUISite(t *testing.T) {
+	_, ctx := newPluginManagerServer(t)
+	cluster := newStubCluster(t)
+	chart := writeSampleChart(t, map[string]string{pluginChartValuesFile: strings.Replace(sampleChartFiles[pluginChartValuesFile], "enabled: true", "enabled: false", 1)})
+
+	stdout, _, err := pmRun(ctx, pmTestCmd, pmPlanCmd, chart, "--"+pluginPlanPluginCAIssuerFlag, stubPluginCA)
+	require.NoError(t, err)
+	var plan installPlan
+	require.NoError(t, yaml.Unmarshal([]byte(stdout), &plan))
+	require.Empty(t, plan.UIOrigin)
+	require.NotContains(t, plan.SiteValues["runtime"], "ui")
+	require.Equal(t, planCheck{Name: checkUIIssuer, OK: true, Detail: "the site values name none"}, planCheckNamed(t, plan, checkUIIssuer))
+	require.Equal(t, planCheck{Name: checkGatewayClass, OK: true, Detail: "the site values name none"}, planCheckNamed(t, plan, checkGatewayClass))
+	require.NotContains(t, strings.Join(cluster.calls(), "\n"), stubCoreNamespace, "Core's Console objects are not read")
+}
+
+func TestPlanRecordsFailedChecksAndStillWritesThePlan(t *testing.T) {
+	fixture, ctx := newPluginManagerServer(t)
+	cluster := newStubCluster(t)
+	chart := writeSampleChart(t, nil)
+	missing := map[string]string{
+		checkNamespace:        "_/namespaces/" + stubNamespace,
+		checkPullSecret:       stubSecrets + samplePullSecret,
+		checkGatewayPublicKey: stubSecrets + pluginGatewayPublicKeySecret,
+		checkCoreAPICA:        stubSecrets + pluginCoreAPICASecret,
+		checkCertManager:      "_/customresourcedefinitions.apiextensions.k8s.io/certificates.cert-manager.io",
+		checkCloudNativePG:    "_/customresourcedefinitions.apiextensions.k8s.io/clusters.postgresql.cnpg.io",
+		checkPluginCAIssuer:   stubClusterIssuer + stubPluginCA,
+		checkUIIssuer:         stubClusterIssuer + stubUIIssuer,
+		checkGatewayClass:     "_/gatewayclasses.gateway.networking.k8s.io/" + stubGatewayClass,
+	}
+	for _, object := range missing {
+		cluster.remove(object)
+	}
+	fixture.hostDisabled = true
+
+	plan, stderr, err := pmPlan(t, ctx, chart)
+	require.NoError(t, err)
+	for check, object := range missing {
+		recorded := planCheckNamed(t, plan, check)
+		require.False(t, recorded.OK, check)
+		require.Regexp(t, "^"+kubectlInContext+`.* -o name: Error from server \(NotFound\): \S+ "`+filepath.Base(object)+`" not found$`, recorded.Detail)
+		require.Contains(t, stderr, "Check "+check+" failed: "+recorded.Detail+"\n")
+	}
+	require.Equal(t, planCheck{Name: checkPluginManager, Detail: "failed to read the Plugin Manager (plugin_host_disabled): The plugin host is disabled on this Control Plane. Enable the plugin host of this Control Plane first"},
+		planCheckNamed(t, plan, checkPluginManager))
+	require.Equal(t, planCheck{Name: checkInstallation, Detail: "unknown: the Plugin Manager could not be read"}, planCheckNamed(t, plan, checkInstallation))
+	require.True(t, planCheckNamed(t, plan, checkChart).OK)
+	require.Empty(t, plan.Identities.AdmissionCheckerID)
+	require.Contains(t, stderr, "The Plugin Manager could not be read, so the plan names no admission checker. 'apply' reuses the one Core records then.\n")
+}
+
+func TestPlanLeavesTheAdmissionCheckerEmptyForTheFirstPlugin(t *testing.T) {
+	fixture, ctx := newPluginManagerServer(t)
+	newStubCluster(t)
+	chart := writeSampleChart(t, nil)
+
+	plan, stderr, err := pmPlan(t, ctx, chart)
+	require.NoError(t, err)
+	require.Empty(t, plan.Identities.AdmissionCheckerID)
+	require.Contains(t, stderr, "No installation records an admission checker: this is the first plugin of this Core. 'apply' stops before it creates identities, "+
+		"so that you can follow the first-plugin procedure for the checker token, unless you pass --create-admission-checker.\n")
+
+	// A purged installation's checker is gone with it.
+	pmOtherInstallation(fixture)
+	fixture.installations[0].State = cp.PluginInstallationStatePurged
+	plan, _, err = pmPlan(t, ctx, chart)
+	require.NoError(t, err)
+	require.Empty(t, plan.Identities.AdmissionCheckerID)
+}
+
+func TestPlanChecksForAnInstallationItWouldNotContinue(t *testing.T) {
+	fixture, ctx := newPluginManagerServer(t)
+	newStubCluster(t)
+	chart := writeSampleChart(t, nil)
+	origin := "https://" + stubUIHost
+	existing := &cp.PluginInstallation{InstallationId: uuid.New(), PluginId: samplePlugin, PackageSha256: samplePackage, State: cp.PluginInstallationStateInstalled,
+		BackendUrl: sampleBackend, UiOrigin: &origin, Organizations: []cp.PluginEnablement{}}
+	fixture.installations = append(fixture.installations, existing)
+	id := existing.InstallationId.String()
+
+	plan, _, err := pmPlan(t, ctx, chart)
+	require.NoError(t, err)
+	require.Equal(t, planCheck{Name: checkInstallation, OK: true, Detail: "apply continues installation " + id + " (installed)"}, planCheckNamed(t, plan, checkInstallation))
+
+	existing.BackendUrl = pmTestBackend
+	plan, _, err = pmPlan(t, ctx, chart)
+	require.NoError(t, err)
+	require.Equal(t, planCheck{Name: checkInstallation, Detail: "installation " + id + " uses backend URL " + pmTestBackend + ", not " + sampleBackend}, planCheckNamed(t, plan, checkInstallation))
+
+	existing.BackendUrl, existing.State = sampleBackend, cp.PluginInstallationStatePurged
+	plan, _, err = pmPlan(t, ctx, chart)
+	require.NoError(t, err)
+	require.Equal(t, planCheck{Name: checkInstallation, OK: true, Detail: "dev.example.sample has no installation"}, planCheckNamed(t, plan, checkInstallation))
+	for _, request := range fixture.requestLines() {
+		require.True(t, strings.HasPrefix(request, http.MethodGet+" "), request)
+	}
+}
+
+// TestPlanReadsReleasedPluginCharts holds the contract against real chart
+// archives, which are not part of this repository:
+//
+//	OCTL_TEST_PLUGIN_CHARTS=/path/drift-detection-0.1.2.tgz:/path/other.tgz go test ./internal/command -run TestPlanReadsReleasedPluginCharts
+func TestPlanReadsReleasedPluginCharts(t *testing.T) {
+	charts := filepath.SplitList(os.Getenv("OCTL_TEST_PLUGIN_CHARTS"))
+	if len(charts) == 0 {
+		t.Skip("OCTL_TEST_PLUGIN_CHARTS names no chart archives")
+	}
+	_, ctx := newPluginManagerServer(t)
+	for _, chart := range charts {
+		cluster := newStubCluster(t)
+		plan, _, err := pmPlan(t, ctx, chart)
+		require.NoError(t, err, chart)
+		cluster.put(stubSecrets+plan.Chart.Name+"-images", "")
+		plan, _, err = pmPlan(t, ctx, chart)
+		require.NoError(t, err, chart)
+		require.Regexp(t, `^[0-9a-f]{64}$`, plan.Plugin.ManifestSHA256)
+		require.Equal(t, plan.Chart.Name, plan.Release)
+		require.Regexp(t, "^https://"+plan.Chart.Name+`-runtime\.stellwerk-plugins\.svc:\d+$`, plan.BackendURL)
+		for _, check := range plan.Checks {
+			require.True(t, check.OK, "%s: %s: %s", chart, check.Name, check.Detail)
+		}
+	}
+}

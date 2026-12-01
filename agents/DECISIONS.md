@@ -89,3 +89,16 @@ Mark Deployment Pipelines as an RC feature, separate from the current stable rel
 Preserve direct Apply as the built-in default; publishing a recipe alone changes no default.
 This documentation correction changes no runtime, schema, dependency or RC version
 and does not invalidate the existing functional qualification.
+
+## 2026-12-01: Plugin installation as plan and apply
+
+`plugin-manager plan` and `apply` chain the documented installation of a plugin chart: register, install, identities, the two Helm phases, activate.
+
+- kubectl and helm run as external programs behind one function (`runTool`). No client-go, no Helm SDK and no new module: the operator's own tools bring the cluster access, and the CLI stays small.
+- The plan records the kube context and apply passes it to every call. A plan must not act on the context the shell has selected when it is applied.
+- A chart is read from its archive in Go; helm only pulls an OCI reference. `helm show` cannot read `files/registration-manifest.json`, which the plan must verify and apply registers.
+- The plan file goes to `--plan-out`. `--out` already is the output format of every `plugin-manager` command.
+- apply decides on the checks it runs itself, not on the recorded ones, so a fixed problem needs no new plan. `--skip-check` accepts a failure by name.
+- A step is skipped on the state it finds: Core for package, installation, identities and activation; for the Helm phases the deployed release's chart and user values. Nothing is kept locally besides the site values.
+- An empty admission checker in the plan means "reuse what Core records when the plan is applied". Only when Core records none either is it the first plugin: apply stops before the identities, or creates the checker on request and writes its one-time token to a new file of mode 0600, never to the terminal.
+- The licence request is always JSON, because it is forwarded as it is.

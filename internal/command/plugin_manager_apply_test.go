@@ -1,0 +1,512 @@
+package command
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"testing"
+
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/require"
+	"sigs.k8s.io/yaml"
+
+	cp "github.com/stellwerk-labs/platform-orchestrator-cli/clients/platform-orchestrator-cp"
+)
+
+const (
+	pmApplyReason   = "install the sample plugin"
+	pmPostPackages  = "POST /plugin-packages"
+	pmPostInstalls  = "POST /plugin-installations"
+	pmStepDone      = "done"
+	pmStepSkipped   = "skipped"
+	pmCreateChecker = "--" + pluginApplyCreateCheckerFlag
+	pmCheckerToken  = "--" + pluginApplyCheckerTokenFlag
+
+	helmInContext    = " --kube-context " + stubContext
+	helmListRelease  = "helm list -n stellwerk-plugins --filter ^sample-plugin$ -o json" + helmInContext
+	helmGetValues    = "helm get values sample-plugin -n stellwerk-plugins -o json" + helmInContext
+	kubectlWaitJob   = kubectlInContext + "-n stellwerk-plugins wait --for=condition=complete job/sample-plugin-runtime-migration --timeout=15m"
+	kubectlRollout   = kubectlInContext + "-n stellwerk-plugins rollout status deployment/sample-plugin-runtime --timeout=10m"
+	sampleSiteValues = "sample-plugin-site.yaml"
+)
+
+var pmStepLine = regexp.MustCompile(`(?m)^[A-Z][a-z ]+: (done|skipped)\b`)
+
+// plannedSample is a reviewed plan for the sample plugin on the stub
+// cluster, as apply tests start from it.
+type plannedSample struct {
+	t       *testing.T
+	ctx     context.Context
+	fixture *pluginManagerServer
+	cluster *stubCluster
+	chart   string
+	plan    string
+	values  string
+}
+
+// planSample plans the sample chart's installation. Unless it is the first
+// plugin, Core already has an installation whose admission checker it reuses.
+func planSample(t *testing.T, firstPlugin bool) *plannedSample {
+	t.Helper()
+	fixture, ctx := newPluginManagerServer(t)
+	if !firstPlugin {
+		pmOtherInstallation(fixture)
+	}
+	s := &plannedSample{t: t, ctx: ctx, fixture: fixture, cluster: newStubCluster(t), chart: archiveSampleChart(t)}
+	dir := t.TempDir()
+	s.plan, s.values = filepath.Join(dir, "plan.yaml"), filepath.Join(dir, sampleSiteValues)
+	_, _, err := pmPlan(t, ctx, s.chart, "--"+pluginPlanOutFlag, s.plan)
+	require.NoError(t, err)
+	// From here on the shell's current context is another cluster.
+	s.cluster.write("current-context", stubLaptopContext+"\n")
+	s.cluster.calls()
+	fixture.clearRequests()
+	return s
+}
+
+func (s *plannedSample) apply(extra ...string) (string, string, error) {
+	return pmRun(s.ctx, append([]string{pmTestCmd, pmApplyCmd, s.plan, reasonArg, pmApplyReason}, extra...)...)
+}
+
+// installation is the sample plugin's installation in Core.
+func (s *plannedSample) installation() *cp.PluginInstallation {
+	s.t.Helper()
+	for _, item := range s.fixture.installations {
+		if item.PluginId == samplePlugin {
+			return item
+		}
+	}
+	require.Fail(s.t, "Core has no installation of the sample plugin")
+	return nil
+}
+
+// editPlan changes the plan file the way a reviewer would.
+func (s *plannedSample) editPlan(edit func(plan map[string]any)) {
+	s.t.Helper()
+	var plan map[string]any
+	require.NoError(s.t, yaml.Unmarshal([]byte(readTestFile(s.t, s.plan)), &plan))
+	edit(plan)
+	raw, err := yaml.Marshal(plan)
+	require.NoError(s.t, err)
+	require.NoError(s.t, os.WriteFile(s.plan, raw, 0o600))
+}
+
+func (s *plannedSample) siteValues() map[string]any {
+	s.t.Helper()
+	var values map[string]any
+	require.NoError(s.t, yaml.Unmarshal([]byte(readTestFile(s.t, s.values)), &values))
+	return values
+}
+
+// helmDeployed makes the helm stub answer as Helm does once the release was
+// upgraded with the written site values, in the migration phase or after it.
+func (s *plannedSample) helmDeployed(chartVersion string, migrating bool) {
+	s.t.Helper()
+	values := s.siteValues()
+	if migrating {
+		values["runtime"].(map[string]any)["migration"] = map[string]any{"enabled": true}
+	}
+	raw, err := json.Marshal(values)
+	require.NoError(s.t, err)
+	s.cluster.put("helm-values", string(raw))
+	s.cluster.put("helm-list", `[{"name":"sample-plugin","namespace":"stellwerk-plugins","status":"deployed","chart":"sample-plugin-`+chartVersion+`"}]`)
+}
+
+// stepCalls are the calls of the Helm phases: every call but those of the
+// preflight, which reads the kubeconfig and the objects the checks name.
+func (s *plannedSample) stepCalls() []string {
+	var calls []string
+	for _, call := range s.cluster.calls() {
+		if !strings.HasPrefix(call, "kubectl config ") && !strings.Contains(call, " -o name") {
+			calls = append(calls, call)
+		}
+	}
+	return calls
+}
+
+func (s *plannedSample) helmMigrate() string {
+	return "helm upgrade --install sample-plugin " + s.chart + " -n stellwerk-plugins -f " + s.values + " --set runtime.migration.enabled=true" + helmInContext
+}
+
+func (s *plannedSample) helmRun() string {
+	return "helm upgrade sample-plugin " + s.chart + " -n stellwerk-plugins -f " + s.values + helmInContext
+}
+
+// stepOutcomes are the outcomes of the seven steps a run printed, in order.
+func stepOutcomes(stderr string) []string {
+	var outcomes []string
+	for _, line := range pmStepLine.FindAllStringSubmatch(stderr, -1) {
+		outcomes = append(outcomes, line[1])
+	}
+	return outcomes
+}
+
+func TestApplyInstallsThePlanStepByStep(t *testing.T) {
+	s := planSample(t, false)
+
+	stdout, stderr, err := s.apply()
+	require.NoError(t, err)
+	item := s.installation()
+	id := item.InstallationId.String()
+
+	require.Equal(t, []string{
+		"kubectl config get-contexts -o name",
+		kubectlInContext + "get namespaces stellwerk-plugins -o name",
+		kubectlInContext + "-n stellwerk-plugins get secrets sample-plugin-images -o name",
+		kubectlInContext + "-n stellwerk-plugins get secrets plugin-gateway-public-key-v1 -o name",
+		kubectlInContext + "-n stellwerk-plugins get secrets core-api-ca-v1 -o name",
+		kubectlInContext + "get customresourcedefinitions.apiextensions.k8s.io certificates.cert-manager.io -o name",
+		kubectlInContext + "get customresourcedefinitions.apiextensions.k8s.io clusters.postgresql.cnpg.io -o name",
+		kubectlInContext + "get clusterissuers.cert-manager.io plugin-ca -o name",
+		kubectlInContext + "get clusterissuers.cert-manager.io console-issuer -o name",
+		kubectlInContext + "get gatewayclasses.gateway.networking.k8s.io envoy -o name",
+		helmListRelease,
+		s.helmMigrate(),
+		kubectlWaitJob,
+		helmListRelease,
+		s.helmRun(),
+		kubectlRollout,
+	}, s.cluster.calls(), "every call names the plan's context; the shell's current context is never asked for")
+	require.Equal(t, []string{
+		pmTestGetInstallations,
+		pmTestGetPackages,
+		pmPostPackages,
+		pmPostInstalls,
+		"PUT /plugin-installations/" + id + "/identity",
+		pmTestGetInstallations,
+		"POST /plugin-installations/" + id + "/actions/activate",
+	}, s.fixture.requestLines())
+	require.Equal(t, []string{"GET " + pmIamBindings, "POST " + pmIamBindings}, s.fixture.iam.requestLines(), "the recorded admission checker is reused")
+	require.Equal(t, map[string]any{
+		"issuer": pmTestIssuer, "namespace": stubNamespace, "service_account": "sample-plugin-runtime", "audience": sampleAudience,
+		"plugin_id": samplePlugin, "installation_id": id, "platform_principal": map[string]any{"display_name": samplePlugin},
+	}, s.fixture.iam.bodies[1])
+	for _, write := range s.fixture.writes() {
+		require.Equal(t, pmApplyReason, write.body["reason"])
+	}
+	require.JSONEq(t, sampleChartFiles[pluginChartManifestFile], string(s.fixture.packages[0].Manifest))
+
+	require.Equal(t, cp.PluginInstallationStateActive, item.State)
+	require.Equal(t, sampleBackend, item.BackendUrl)
+	require.Equal(t, "https://"+stubUIHost, *item.UiOrigin)
+	require.Equal(t, pmTestAdmissionChecker, item.AdmissionCheckerId.String())
+	require.Equal(t, s.fixture.iam.bindings[0].ServiceUserId, *item.ServiceUserId)
+
+	for _, step := range []string{"Register the package", "Create the installation", "Create the identities", "Write the site values", "Migrate the database", "Start the runtime", "Activate the installation"} {
+		require.Contains(t, stderr, step+": done.\n")
+	}
+	require.Contains(t, stderr, "Installation "+id+" of "+samplePlugin+" is active. Site values for later Helm upgrades: "+s.values+".\n")
+	require.JSONEq(t, `{"plugin_id":"`+samplePlugin+`","installation_uuid":"`+id+`","note":"A licence for single organisations also needs the UUID of each organisation."}`, stdout)
+
+	info, err := os.Stat(s.values)
+	require.NoError(t, err)
+	require.Equal(t, os.FileMode(0o600), info.Mode().Perm())
+	require.Equal(t, id, s.siteValues()["runtime"].(map[string]any)["installationId"])
+}
+
+func TestApplyPassesEditedSiteValuesThrough(t *testing.T) {
+	s := planSample(t, false)
+	hostAliases := []any{map[string]any{"ip": "10.0.0.7", "hostnames": []any{"api.example.test"}}}
+	var reviewed map[string]any
+	s.editPlan(func(plan map[string]any) {
+		reviewed = plan["siteValues"].(map[string]any)
+		reviewed["database"] = map[string]any{"mode": "external"}
+		runtime := reviewed["runtime"].(map[string]any)
+		runtime["hostAliases"] = hostAliases
+		runtime["networkPolicy"] = map[string]any{"dns": map[string]any{"podSelector": map[string]any{"k8s-app": "coredns"}}}
+		runtime["replicaCount"] = 2
+	})
+	values := filepath.Join(t.TempDir(), "site.yaml")
+
+	_, _, err := s.apply("--"+pluginApplyValuesOutFlag, values)
+	require.NoError(t, err)
+	s.values = values
+	reviewed["runtime"].(map[string]any)["installationId"] = s.installation().InstallationId.String()
+	reviewed["runtime"].(map[string]any)["replicaCount"] = float64(2)
+	require.Equal(t, reviewed, s.siteValues(), "Helm gets the reviewed values and the installation UUID, nothing else")
+	require.Contains(t, s.stepCalls(), s.helmRun())
+}
+
+func TestApplyRefusesAPlanForAnotherCoreOrCluster(t *testing.T) {
+	s := planSample(t, false)
+
+	s.editPlan(func(plan map[string]any) { plan["coreApiUrl"] = "https://api.other.test" })
+	_, _, err := s.apply()
+	require.EqualError(t, err, "the plan was written for the Core at https://api.other.test, but octl is configured for "+os.Getenv("PO_API_URL"))
+	require.Empty(t, s.cluster.calls())
+
+	s.editPlan(func(plan map[string]any) {
+		plan["coreApiUrl"], plan["kubeContext"] = os.Getenv("PO_API_URL"), "decommissioned"
+	})
+	_, _, err = s.apply()
+	require.EqualError(t, err, "the plan was written for the kube context decommissioned, which this kubeconfig does not have")
+	require.Equal(t, []string{"kubectl config get-contexts -o name"}, s.cluster.calls())
+
+	s.editPlan(func(plan map[string]any) { plan["kubeContext"], plan["schemaVersion"] = stubContext, 2 })
+	_, _, err = s.apply()
+	require.EqualError(t, err, "the plan has schema version 2, this octl applies version 1; plan again")
+	require.Empty(t, s.fixture.requestLines(), "Core was not asked")
+	require.NoFileExists(t, s.values)
+}
+
+func TestApplyRunsTheChecksAgainAndRefusesWhileOneFails(t *testing.T) {
+	s := planSample(t, false)
+	s.cluster.remove(stubSecrets + pluginCoreAPICASecret)
+	s.cluster.remove("_/customresourcedefinitions.apiextensions.k8s.io/clusters.postgresql.cnpg.io")
+
+	_, stderr, err := s.apply()
+	require.EqualError(t, err, "nothing was changed: fix the failed checks (core-api-ca, cloudnative-pg-crd) and run the command again, or accept one with --skip-check <name>")
+	require.Contains(t, stderr, "Check core-api-ca failed: "+kubectlInContext+`-n stellwerk-plugins get secrets core-api-ca-v1 -o name: Error from server (NotFound): secrets "core-api-ca-v1" not found`+"\n")
+	require.Empty(t, s.fixture.writes())
+	require.Empty(t, s.stepCalls(), "only the kubeconfig was read besides the checks")
+
+	_, _, err = s.apply("--"+pluginApplySkipCheckFlag, "cloudnative-pg")
+	require.ErrorContains(t, err, "unknown check 'cloudnative-pg': the checks are plugin-manager, chart, namespace, pull-secret, gateway-public-key, core-api-ca, cert-manager-crd, cloudnative-pg-crd, plugin-ca-issuer, ui-issuer, gateway-class, installation")
+
+	// The plan still records both checks as passed: the fresh results decide,
+	// so a fixed problem needs no new plan and a skipped one is named.
+	s.cluster.put(stubSecrets+pluginCoreAPICASecret, "")
+	_, stderr, err = s.apply("--"+pluginApplySkipCheckFlag, checkCloudNativePG)
+	require.NoError(t, err)
+	require.Contains(t, stderr, "Check cloudnative-pg-crd failed and is skipped: ")
+	require.Equal(t, cp.PluginInstallationStateActive, s.installation().State)
+}
+
+func TestApplyRefusesAChartThatChangedSinceThePlan(t *testing.T) {
+	s := planSample(t, false)
+	s.editPlan(func(plan map[string]any) { plan["plugin"].(map[string]any)["manifestSHA256"] = pmTestNextPackage })
+
+	_, stderr, err := s.apply()
+	require.ErrorContains(t, err, "fix the failed checks (chart)")
+	require.Contains(t, stderr, "Check chart failed: "+s.chart+" is now sample-plugin 1.2.3-rc.1 with package "+samplePackage+", not what the plan was written for; plan again\n")
+	require.Empty(t, s.fixture.writes())
+}
+
+func TestApplyContinuesWhereItStopped(t *testing.T) {
+	done, skipped := pmStepDone, pmStepSkipped
+	for name, test := range map[string]struct {
+		// stop makes the step fail; resume removes the cause and leaves Helm as the run before would have.
+		stop, resume func(s *plannedSample)
+		failed       string
+		// outcomes and calls are those of the second run.
+		outcomes []string
+		calls    func(s *plannedSample) []string
+	}{
+		"registering the package": {
+			stop: func(s *plannedSample) {
+				s.fixture.refuse = map[string]string{pmPostPackages: "plugin_manager_forbidden"}
+			},
+			resume:   func(s *plannedSample) { s.fixture.refuse = nil },
+			failed:   "Register the package: failed: failed to register package " + samplePackage + " (plugin_manager_forbidden)",
+			outcomes: []string{done, done, done, done, done, done, done},
+		},
+		"creating the installation": {
+			stop: func(s *plannedSample) {
+				s.fixture.refuse = map[string]string{pmPostInstalls: "plugin_manager_forbidden"}
+			},
+			resume:   func(s *plannedSample) { s.fixture.refuse = nil },
+			failed:   "Create the installation: failed: failed to install package " + samplePackage + " (plugin_manager_forbidden)",
+			outcomes: []string{skipped, done, done, done, done, done, done},
+		},
+		"recording the identities": {
+			stop:   func(s *plannedSample) { s.fixture.identityRefusal = pluginWorkloadBindingMissing },
+			resume: func(s *plannedSample) { s.fixture.identityRefusal = "" },
+			failed: "Create the identities: failed: IAM holds the identities, but Core did not record them; set identities.admissionCheckerId to " + pmTestAdmissionChecker +
+				" in the plan, so that the next run creates no second checker: failed to set the identity of installation ",
+			outcomes: []string{skipped, skipped, done, done, done, done, done},
+		},
+		"the migration upgrade": {
+			stop:     func(s *plannedSample) { s.cluster.failing("helm upgrade --install") },
+			resume:   func(s *plannedSample) { s.cluster.failing("") },
+			failed:   "Migrate the database: failed: helm upgrade --install sample-plugin ",
+			outcomes: []string{skipped, skipped, skipped, done, done, done, done},
+			calls: func(s *plannedSample) []string {
+				return []string{helmListRelease, s.helmMigrate(), kubectlWaitJob, helmListRelease, s.helmRun(), kubectlRollout}
+			},
+		},
+		"the migration Job": {
+			stop:     func(s *plannedSample) { s.cluster.failing("wait --for=condition=complete") },
+			resume:   func(s *plannedSample) { s.cluster.failing(""); s.helmDeployed(sampleChartVersion, true) },
+			failed:   "Migrate the database: failed: " + kubectlWaitJob + ": error: the stub was told to fail. Read the migration with 'kubectl --context reference -n stellwerk-plugins logs job/sample-plugin-runtime-migration'",
+			outcomes: []string{skipped, skipped, skipped, done, done, done, done},
+			calls: func(s *plannedSample) []string {
+				return []string{helmListRelease, helmGetValues, kubectlWaitJob, helmListRelease, helmGetValues, s.helmRun(), kubectlRollout}
+			},
+		},
+		"the runtime upgrade": {
+			stop:     func(s *plannedSample) { s.cluster.failing("helm upgrade sample-plugin") },
+			resume:   func(s *plannedSample) { s.cluster.failing(""); s.helmDeployed(sampleChartVersion, true) },
+			failed:   "Start the runtime: failed: helm upgrade sample-plugin ",
+			outcomes: []string{skipped, skipped, skipped, done, done, done, done},
+			calls: func(s *plannedSample) []string {
+				return []string{helmListRelease, helmGetValues, kubectlWaitJob, helmListRelease, helmGetValues, s.helmRun(), kubectlRollout}
+			},
+		},
+		"the rollout": {
+			stop:     func(s *plannedSample) { s.cluster.failing("rollout status") },
+			resume:   func(s *plannedSample) { s.cluster.failing(""); s.helmDeployed(sampleChartVersion, false) },
+			failed:   "Start the runtime: failed: " + kubectlRollout + ": error: the stub was told to fail. Read the rollout with 'kubectl --context reference -n stellwerk-plugins describe deployment/sample-plugin-runtime'",
+			outcomes: []string{skipped, skipped, skipped, done, skipped, skipped, done},
+			calls: func(s *plannedSample) []string {
+				return []string{helmListRelease, helmGetValues, helmListRelease, helmGetValues, kubectlRollout}
+			},
+		},
+		"the activation": {
+			stop:     func(s *plannedSample) { s.fixture.activationRefusal = pmTestUnreachable },
+			resume:   func(s *plannedSample) { s.fixture.activationRefusal = ""; s.helmDeployed(sampleChartVersion, false) },
+			failed:   "Activate the installation: failed: failed to activate installation ",
+			outcomes: []string{skipped, skipped, skipped, done, skipped, skipped, done},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := planSample(t, false)
+			test.stop(s)
+			_, _, err := s.apply()
+			require.ErrorContains(t, err, test.failed)
+			require.ErrorContains(t, err, " Then run the same command again: it continues with this step")
+
+			test.resume(s)
+			s.cluster.calls()
+			_, stderr, err := s.apply()
+			require.NoError(t, err)
+			require.Equal(t, test.outcomes, stepOutcomes(stderr))
+			if test.calls != nil {
+				require.Equal(t, test.calls(s), s.stepCalls())
+			}
+			require.Equal(t, cp.PluginInstallationStateActive, s.installation().State)
+			require.Len(t, s.fixture.packages, 1)
+			require.Len(t, s.fixture.iam.bindings, 1)
+		})
+	}
+}
+
+func TestApplyOfAFinishedInstallationChangesNothing(t *testing.T) {
+	s := planSample(t, false)
+	_, _, err := s.apply()
+	require.NoError(t, err)
+	s.helmDeployed(sampleChartVersion, false)
+	s.cluster.calls()
+	s.fixture.clearRequests()
+	s.fixture.iam.clearRequests()
+
+	_, stderr, err := s.apply()
+	require.NoError(t, err)
+	require.Equal(t, []string{pmStepSkipped, pmStepSkipped, pmStepSkipped, pmStepDone, pmStepSkipped, pmStepSkipped, pmStepSkipped}, stepOutcomes(stderr))
+	require.Contains(t, stderr, "Register the package: skipped (package "+samplePackage+" is registered).\n")
+	require.Contains(t, stderr, "Create the installation: skipped (installation "+s.installation().InstallationId.String()+" exists).\n")
+	require.Contains(t, stderr, "Create the identities: skipped (the identities are recorded).\n")
+	require.Contains(t, stderr, "Migrate the database: skipped (release sample-plugin is past its migration).\n")
+	require.Contains(t, stderr, "Start the runtime: skipped (release sample-plugin runs sample-plugin 1.2.3-rc.1 with these values).\n")
+	require.Contains(t, stderr, "Activate the installation: skipped (the installation is active).\n")
+	require.Empty(t, s.fixture.writes())
+	require.Empty(t, s.fixture.iam.requestLines())
+	require.Equal(t, []string{helmListRelease, helmGetValues, helmListRelease, helmGetValues, kubectlRollout}, s.stepCalls(), "the rollout is still verified")
+}
+
+func TestApplyUpgradesAReleaseThatDoesNotHoldThePlan(t *testing.T) {
+	s := planSample(t, false)
+	_, _, err := s.apply()
+	require.NoError(t, err)
+
+	// Another chart version is deployed with the same values: both phases run.
+	s.helmDeployed("1.2.2", false)
+	s.cluster.calls()
+	_, stderr, err := s.apply()
+	require.NoError(t, err)
+	require.Equal(t, []string{helmListRelease, s.helmMigrate(), kubectlWaitJob, helmListRelease, s.helmRun(), kubectlRollout}, s.stepCalls())
+	require.Equal(t, []string{pmStepSkipped, pmStepSkipped, pmStepSkipped, pmStepDone, pmStepDone, pmStepDone, pmStepSkipped}, stepOutcomes(stderr))
+
+	// The plan's chart is deployed, but a reviewer changed the site values since.
+	s.helmDeployed(sampleChartVersion, false)
+	s.editPlan(func(plan map[string]any) {
+		plan["siteValues"].(map[string]any)["runtime"].(map[string]any)["replicaCount"] = 3
+	})
+	s.cluster.calls()
+	_, _, err = s.apply()
+	require.NoError(t, err)
+	require.Equal(t, []string{helmListRelease, helmGetValues, s.helmMigrate(), kubectlWaitJob, helmListRelease, helmGetValues, s.helmRun(), kubectlRollout}, s.stepCalls())
+}
+
+func TestApplyStopsBeforeTheIdentitiesOfTheFirstPlugin(t *testing.T) {
+	s := planSample(t, true)
+
+	stdout, stderr, err := s.apply()
+	id := s.installation().InstallationId.String()
+	require.EqualError(t, err, "Create the identities: failed: this is the first plugin of this Core: no installation records an admission checker to reuse. "+
+		"Follow the first-plugin procedure: create the identities with 'octl plugin-manager create-identities "+id+" --workload-issuer "+pmTestIssuer+
+		" --workload-namespace stellwerk-plugins --workload-service-account sample-plugin-runtime --workload-audience "+sampleAudience+" --reason <text>', "+
+		"which shows the checker's token once, and configure that token in the Data Plane. Or pass --create-admission-checker --checker-token-out <file> to this command. "+
+		"Then run the same command again: it continues with this step")
+	require.Empty(t, stdout)
+	require.Equal(t, []string{pmStepDone, pmStepDone}, stepOutcomes(stderr))
+	require.Empty(t, s.fixture.iam.requestLines(), "IAM was not asked for anything")
+	require.Empty(t, s.stepCalls(), "Helm was not run")
+	require.Equal(t, cp.PluginInstallationStateInstalled, s.installation().State)
+
+	// The operator follows the procedure by hand; apply then continues.
+	_, _, err = pmRun(s.ctx, pmTestCmd, pmIdentitiesCmd, id, "--"+pluginManagerWorkloadIssuerFlag, pmTestIssuer, "--"+pluginManagerWorkloadNamespaceFlag, stubNamespace,
+		"--"+pluginManagerWorkloadServiceAccountFlag, "sample-plugin-runtime", "--"+pluginManagerWorkloadAudienceFlag, sampleAudience, reasonArg, "first plugin")
+	require.NoError(t, err)
+	_, stderr, err = s.apply()
+	require.NoError(t, err)
+	require.Equal(t, []string{pmStepSkipped, pmStepSkipped, pmStepSkipped, pmStepDone, pmStepDone, pmStepDone, pmStepDone}, stepOutcomes(stderr))
+}
+
+func TestApplyCreatesTheAdmissionCheckerOnRequestAndKeepsItsTokenInAFile(t *testing.T) {
+	s := planSample(t, true)
+	tokenFile := filepath.Join(t.TempDir(), "admission-checker.token")
+
+	_, _, err := s.apply(pmCreateChecker)
+	require.ErrorContains(t, err, "if any flags in the group [create-admission-checker checker-token-out] are set they must all be set; missing [checker-token-out]")
+
+	// A file that exists may hold the token of an earlier run: nothing is created over it.
+	require.NoError(t, os.WriteFile(tokenFile, []byte("kept"), 0o600))
+	_, _, err = s.apply(pmCreateChecker, pmCheckerToken, tokenFile)
+	require.ErrorContains(t, err, "Create the identities: failed: --checker-token-out must name a new file: ")
+	require.NotContains(t, s.fixture.iam.requestLines(), "POST "+pmIamPrincipals)
+	require.NoError(t, os.Remove(tokenFile))
+	s.fixture.iam.clearRequests()
+
+	stdout, stderr, err := s.apply(pmCreateChecker, pmCheckerToken, tokenFile)
+	require.NoError(t, err)
+	require.Equal(t, []string{"GET " + pmIamBindings, "POST " + pmIamPrincipals}, s.fixture.iam.requestLines(), "the binding of the refused run is kept")
+	info, err := os.Stat(tokenFile)
+	require.NoError(t, err)
+	require.Equal(t, os.FileMode(0o600), info.Mode().Perm())
+	token := readTestFile(t, tokenFile)
+	require.Regexp(t, `^SU-[0-9a-f-]{36}$`, token, "the token and nothing else, ready to become a Secret")
+	require.NotContains(t, stdout+stderr, token, "the token is never printed")
+	checker := s.installation().AdmissionCheckerId.String()
+	require.Contains(t, stderr, "The token of admission checker "+checker+" is in "+tokenFile+" and nowhere else.")
+	require.Equal(t, cp.PluginInstallationStateActive, s.installation().State)
+
+	// The next plugin's plan reuses the checker; the flag then creates nothing.
+	require.Equal(t, checker, recordedAdmissionChecker([]cp.PluginInstallation{*s.installation()}))
+	_, stderr, err = s.apply(pmCreateChecker, pmCheckerToken, filepath.Join(t.TempDir(), "unused.token"))
+	require.NoError(t, err)
+	require.Equal(t, pmStepSkipped, stepOutcomes(stderr)[2])
+}
+
+func TestApplyKeepsTheTokenWhenCoreDoesNotRecordTheNewChecker(t *testing.T) {
+	s := planSample(t, true)
+	tokenFile := filepath.Join(t.TempDir(), "admission-checker.token")
+	s.fixture.identityRefusal = pluginAdmissionCheckerNotPlatformPrincipal
+
+	_, _, err := s.apply(pmCreateChecker, pmCheckerToken, tokenFile)
+	require.Regexp(t, `^SU-`, readTestFile(t, tokenFile))
+	created := regexp.MustCompile(`set identities\.admissionCheckerId to (\S+) in the plan`).FindStringSubmatch(err.Error())
+	require.Len(t, created, 2, err.Error())
+	require.NoError(t, uuid.Validate(created[1]))
+
+	// With the checker in the plan the next run records it and creates no second one.
+	s.fixture.identityRefusal = ""
+	s.fixture.iam.clearRequests()
+	s.editPlan(func(plan map[string]any) { plan["identities"].(map[string]any)["admissionCheckerId"] = created[1] })
+	_, _, err = s.apply()
+	require.NoError(t, err)
+	require.Equal(t, []string{"GET " + pmIamBindings}, s.fixture.iam.requestLines())
+	require.Equal(t, created[1], s.installation().AdmissionCheckerId.String())
+}

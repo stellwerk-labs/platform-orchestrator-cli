@@ -57,3 +57,9 @@ Put availability guidance at feature entry points and keep operational limits ex
 Customer guidance must avoid internal experiment history and private environment details.
 For generated documentation, preserve notices in the source templates while retaining
 dynamic schemas, examples and imports.
+
+## 2026-12-01: Plugin installation as plan and apply
+
+A Plugin Manager writer chains revisions only when every write follows the revision of its answer: registering a package did not, which a single-step command never showed.
+An unquoted all-digit SHA-256 in a values file is a YAML number, for Helm as for the CLI; chart authors must quote hashes.
+Tests for external programs put one stub script on PATH as both kubectl and helm. It answers from a directory per kube context, so a call without the plan's context finds nothing and fails. The pinned golangci-lint needs the pinned Go toolchain to run.
