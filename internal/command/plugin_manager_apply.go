@@ -237,7 +237,7 @@ func (a *pluginApply) registerPackage() (string, error) {
 	if slices.ContainsFunc(packages, func(item cp.PluginPackage) bool { return item.ManifestSha256 == digest }) {
 		return "package " + digest + " is registered", nil
 	}
-	_, err = a.w.registerPackage(a.chart.registrationManifest, digest)
+	_, err = a.w.registerPackage(a.chart.registrationManifest, digest, nil)
 	return "", err
 }
 

@@ -3,6 +3,8 @@ package command
 import (
 	"cmp"
 	"context"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -307,7 +309,8 @@ func (f *pluginManagerServer) mutate(r *http.Request, raw []byte) (int, any, boo
 		// A real registration manifest names the plugin "id".
 		var manifest struct{ Id, PluginId, Version string }
 		f.decode(body.Manifest, &manifest)
-		f.packages = append(f.packages, cp.PluginPackage{ManifestSha256: body.ManifestSha256, PluginId: cmp.Or(manifest.Id, manifest.PluginId), Version: manifest.Version, Manifest: body.Manifest})
+		f.packages = append(f.packages, cp.PluginPackage{ManifestSha256: body.ManifestSha256, PluginId: cmp.Or(manifest.Id, manifest.PluginId), Version: manifest.Version, Manifest: body.Manifest,
+			HasPluginManifest: body.PluginManifest != nil})
 		return http.StatusCreated, &f.packages[len(f.packages)-1], true
 	}
 	if parts[0] == "plugin-entitlement-bundles" {
@@ -479,7 +482,7 @@ func pmRegister(t *testing.T, ctx context.Context, digest, version string) {
 	manifest := writeTestFile(t, "registration.yaml", "pluginId: "+pmTestPlugin+"\nversion: "+version+"\n")
 	_, stderr, err := pmRun(ctx, pmTestCmd, "register-package", manifest, "--manifest-sha256", digest, reasonArg, "register "+version)
 	require.NoError(t, err)
-	require.Contains(t, stderr, "Package "+pmTestPlugin+" "+version+" ("+digest+") registered, revision ")
+	require.Contains(t, stderr, "Package "+pmTestPlugin+" "+version+" ("+digest+") registered without a plugin manifest, revision ")
 }
 
 // pmInstalled registers the package and leaves its installation in state
@@ -794,6 +797,64 @@ func TestPluginManagerRevisionAndIdempotency(t *testing.T) {
 	_, _, err = pmRun(ctx, pmTestCmd, pmTestActivate, id, reasonArg, "another reason", "--expected-revision", revision)
 	require.ErrorContains(t, err, "(plugin_manager_revision_conflict)", "another command gets another key")
 	require.Equal(t, 1, fixture.replays)
+}
+
+// pmPluginManifest is a plugin manifest as its publisher wrote it: indented,
+// keys in the publisher's order, an escaped character and a final newline.
+// Any re-encoding changes its bytes and so its SHA-256.
+const pmPluginManifest = "{\n  \"schemaVersion\": 1,\n  \"pluginId\": \"" + pmTestPlugin + "\",\n  \"pluginVersion\": \"1.0.0\",\n  \"summary\": \"Rollouts in \\u00e9tapes\"\n}\n"
+
+func TestPluginManagerRegistersThePluginManifestByteForByte(t *testing.T) {
+	fixture, ctx := newPluginManagerServer(t)
+	registration := writeTestFile(t, "registration.yaml", "pluginId: "+pmTestPlugin+"\nversion: 1.0.0\n")
+	pluginManifest := writeTestFile(t, "plugin-manifest.json", pmPluginManifest)
+
+	stdout, stderr, err := pmRun(ctx, pmTestCmd, "register-package", registration, "--"+pluginManagerPluginManifestFlag, pluginManifest, reasonArg, "register 1.0.0", outFlag, jsonOutput)
+	require.NoError(t, err)
+	sent, err := base64.StdEncoding.DecodeString(fixture.writes()[0].body["plugin_manifest"].(string))
+	require.NoError(t, err)
+	require.Equal(t, pmPluginManifest, string(sent), "the file's bytes, not a re-encoding of them")
+	digest := fmt.Sprintf("%x", sha256.Sum256([]byte(pmPluginManifest)))
+	require.Contains(t, stderr, "Package "+pmTestPlugin+" 1.0.0 ("+digest+") registered with its plugin manifest, revision 1.\n")
+	var registered cp.PluginPackage
+	require.NoError(t, json.Unmarshal([]byte(stdout), &registered))
+	require.True(t, registered.HasPluginManifest)
+}
+
+func TestPluginManagerTakesThePackageDigestFromThePluginManifest(t *testing.T) {
+	fixture, ctx := newPluginManagerServer(t)
+	registration := writeTestFile(t, "registration.yaml", "pluginId: "+pmTestPlugin+"\nversion: 1.0.0\n")
+	pluginManifest := writeTestFile(t, "plugin-manifest.json", pmPluginManifest)
+	digest := fmt.Sprintf("%x", sha256.Sum256([]byte(pmPluginManifest)))
+	register := func(flags ...string) error {
+		_, _, err := pmRun(ctx, append([]string{pmTestCmd, "register-package", registration, reasonArg, "register 1.0.0"}, flags...)...)
+		return err
+	}
+
+	require.EqualError(t, register("--"+pluginManagerPluginManifestFlag, pluginManifest, "--"+pluginManagerManifestSHA256Flag, pmTestPackage),
+		"the plugin manifest "+pluginManifest+" has SHA-256 "+digest+", not --manifest-sha256 "+pmTestPackage+": pass the plugin manifest of this package, or leave --manifest-sha256 out")
+	require.ErrorContains(t, register(), "at least one of the flags in the group [manifest-sha256 plugin-manifest] is required")
+	require.Empty(t, fixture.requestLines(), "a refused command asks Core nothing")
+
+	require.NoError(t, register("--"+pluginManagerPluginManifestFlag, pluginManifest))
+	require.NoError(t, register("--"+pluginManagerPluginManifestFlag, pluginManifest, "--"+pluginManagerManifestSHA256Flag, digest))
+	require.Len(t, fixture.writes(), 2)
+	for _, write := range fixture.writes() {
+		require.Equal(t, digest, write.body["manifest_sha256"])
+	}
+}
+
+func TestPluginManagerPluginManifestRefusalsSayWhatToDo(t *testing.T) {
+	for code, hint := range map[string]string{
+		pluginPackageManifestRequired: "This plugin's packages are registered with their plugin manifest, so a new package needs its own: pass --plugin-manifest <plugin-manifest.json>",
+		pluginPackageManifestInvalid:  "Core refused the plugin manifest, not the registration manifest: register the plugin-manifest.json of this very package, unchanged",
+	} {
+		fixture, ctx := newPluginManagerServer(t)
+		fixture.refuse = map[string]string{pmPostPackages: code}
+		registration := writeTestFile(t, "registration.yaml", "pluginId: "+pmTestPlugin+"\nversion: 1.1.0\n")
+		_, _, err := pmRun(ctx, pmTestCmd, "register-package", registration, "--"+pluginManagerManifestSHA256Flag, pmTestNextPackage, reasonArg, "register 1.1.0")
+		require.EqualError(t, err, "failed to register package "+pmTestNextPackage+" ("+code+"): The fake was told to refuse this request. "+hint, code)
+	}
 }
 
 func TestPluginManagerChangesRequireAReason(t *testing.T) {
