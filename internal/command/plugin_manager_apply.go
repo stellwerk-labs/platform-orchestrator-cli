@@ -139,17 +139,19 @@ func newPluginApply(cmd *cobra.Command, planFile string) (*pluginApply, error) {
 	if a.w, err = newPluginManagerWriter(cmd); err != nil {
 		return nil, err
 	}
-	checks, err := installChecks(a.site, plan, a.chart, a.w.installations, nil)
+	checks, err := siteChecks(a.site, plan, a.chart)
 	if err != nil {
 		return nil, err
 	}
+	existing, refusal := plannedInstallation(a.w.installations, plan)
+	checks = append(append([]planCheck{pluginManagerCheck(nil)}, checks...), installationCheck(plan.Plugin.ID, existing, refusal))
 	skip, _ := cmd.Flags().GetStringSlice(pluginApplySkipCheckFlag)
 	if err := refuseFailedChecks(checks, skip); err != nil {
 		return nil, err
 	}
 	// A skipped check may hide an installation that cannot be continued: it
 	// counts as none, and Core refuses to create a second one.
-	a.installation, _ = plannedInstallation(a.w.installations, plan)
+	a.installation = existing
 	if a.valuesFile, _ = cmd.Flags().GetString(pluginApplyValuesOutFlag); a.valuesFile == "" {
 		a.valuesFile = filepath.Join(filepath.Dir(planFile), plan.Release+"-site.yaml")
 	}

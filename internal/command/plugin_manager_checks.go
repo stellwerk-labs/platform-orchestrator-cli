@@ -74,9 +74,9 @@ func plannedInstallation(installations []cp.PluginInstallation, plan installPlan
 	return nil, nil
 }
 
-// installChecks runs the preflight checks of a plan. unreadable is why the
-// Plugin Manager could not be read, if it could not.
-func installChecks(site pluginSite, plan installPlan, chart pluginChart, installations []cp.PluginInstallation, unreadable error) ([]planCheck, error) {
+// siteChecks runs the preflight checks of the chart and the cluster, which
+// plan and apply both run.
+func siteChecks(site pluginSite, plan installPlan, chart pluginChart) ([]planCheck, error) {
 	var objects siteObjects
 	if raw, err := json.Marshal(plan.SiteValues); err != nil {
 		return nil, errors.Wrap(err, "invalid siteValues")
@@ -111,7 +111,6 @@ func installChecks(site pluginSite, plan installPlan, chart pluginChart, install
 	}
 	const crds = "customresourcedefinitions.apiextensions.k8s.io"
 	return []planCheck{
-		pluginManagerCheck(unreadable),
 		chartCheck(plan, chart),
 		exist(checkNamespace, "", "namespaces", plan.Namespace),
 		exist(checkPullSecret, plan.Namespace, "secrets", pullSecrets...),
@@ -122,7 +121,6 @@ func installChecks(site pluginSite, plan installPlan, chart pluginChart, install
 		exist(checkPluginCAIssuer, "", "clusterissuers.cert-manager.io", objects.BackendTLS.IssuerRef.Name),
 		exist(checkUIIssuer, "", "clusterissuers.cert-manager.io", objects.Runtime.UI.Gateway.IssuerName),
 		exist(checkGatewayClass, "", "gatewayclasses.gateway.networking.k8s.io", objects.Runtime.UI.Gateway.ClassName),
-		installationCheck(plan, installations, unreadable),
 	}, nil
 }
 
@@ -147,16 +145,13 @@ func chartCheck(plan installPlan, chart pluginChart) planCheck {
 	return planCheck{Name: checkChart, OK: true, Detail: fmt.Sprintf("%s %s follows the plugin chart contract", chart.name, chart.version)}
 }
 
-func installationCheck(plan installPlan, installations []cp.PluginInstallation, unreadable error) planCheck {
-	if unreadable != nil {
-		return planCheck{Name: checkInstallation, Detail: "unknown: the Plugin Manager could not be read"}
-	}
-	existing, err := plannedInstallation(installations, plan)
+// installationCheck reports what plannedInstallation found for the plugin.
+func installationCheck(pluginID string, existing *cp.PluginInstallation, refusal error) planCheck {
 	switch {
-	case err != nil:
-		return planCheck{Name: checkInstallation, Detail: err.Error()}
+	case refusal != nil:
+		return planCheck{Name: checkInstallation, Detail: refusal.Error()}
 	case existing != nil:
 		return planCheck{Name: checkInstallation, OK: true, Detail: fmt.Sprintf("apply continues installation %s (%s)", existing.InstallationId, existing.State)}
 	}
-	return planCheck{Name: checkInstallation, OK: true, Detail: fmt.Sprintf("%s has no installation", plan.Plugin.ID)}
+	return planCheck{Name: checkInstallation, OK: true, Detail: fmt.Sprintf("%s has no installation", pluginID)}
 }

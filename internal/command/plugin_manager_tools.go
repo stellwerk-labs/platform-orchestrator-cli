@@ -61,7 +61,7 @@ func (c pluginSite) kubectl(args ...string) (string, error) {
 }
 
 func (c pluginSite) helm(args ...string) (string, error) {
-	return toolOutput(c.ctx, "helm", append(args, "--kube-context", c.kubeContext)...)
+	return toolOutput(c.ctx, "helm", append([]string{"--kube-context", c.kubeContext}, args...)...)
 }
 
 // kubectlJSON decodes the JSON form of what a kubectl call reads.

@@ -20,11 +20,11 @@ import (
 )
 
 const (
-	pluginChartMetadataFile = "Chart.yaml"
-	pluginChartValuesFile   = "values.yaml"
-	pluginChartManifestFile = "files/registration-manifest.json"
-	// The plugin manifest of the package, whose SHA-256 names it. Charts of
-	// plugin versions before Core kept plugin manifests do not ship it.
+	pluginChartMetadataFile             = "Chart.yaml"
+	pluginChartValuesFile               = "values.yaml"
+	pluginChartRegistrationManifestFile = "files/registration-manifest.json"
+	// The plugin manifest of the package, whose SHA-256 names it. A chart
+	// without it brings no licence trust.
 	pluginChartPluginManifestFile = "files/plugin-manifest.json"
 	// The runtime dependency's alias is the second part of every name the
 	// chart gives its workload: <release>-runtime.
@@ -34,7 +34,7 @@ const (
 )
 
 var (
-	pluginChartFiles   = []string{pluginChartMetadataFile, pluginChartValuesFile, pluginChartManifestFile, pluginChartPluginManifestFile}
+	pluginChartFiles   = []string{pluginChartMetadataFile, pluginChartValuesFile, pluginChartRegistrationManifestFile, pluginChartPluginManifestFile}
 	pinnedOCIReference = regexp.MustCompile(`^oci://[^@]+@sha256:[0-9a-f]{64}$`)
 	sha256Hex          = regexp.MustCompile(`^[0-9a-f]{64}$`)
 )
@@ -239,7 +239,7 @@ func parsePluginChart(reference string, files map[string][]byte) (pluginChart, e
 	require(sha256Hex.MatchString(runtime.Package.ManifestSHA256), pluginChartValuesFile+" has no runtime.package.manifestSHA256 of 64 hex characters")
 	require(runtime.WorkloadIdentity.Audience != "", pluginChartValuesFile+" lacks runtime.workloadIdentity.audience")
 	require(runtime.UI.Enabled != nil, pluginChartValuesFile+" lacks runtime.ui.enabled")
-	require(files[pluginChartManifestFile] == nil || json.Valid(files[pluginChartManifestFile]), pluginChartManifestFile+" is not JSON")
+	require(files[pluginChartRegistrationManifestFile] == nil || json.Valid(files[pluginChartRegistrationManifestFile]), pluginChartRegistrationManifestFile+" is not JSON")
 	var pluginManifest chartPluginManifest
 	if raw := files[pluginChartPluginManifestFile]; raw != nil {
 		sum := sha256.Sum256(raw)
@@ -259,6 +259,6 @@ func parsePluginChart(reference string, files map[string][]byte) (pluginChart, e
 		name: metadata.Name, version: metadata.Version,
 		pluginID: runtime.Plugin.ID, pluginVersion: runtime.Plugin.Version, port: runtime.Plugin.Port,
 		manifestSHA256: runtime.Package.ManifestSHA256, audience: runtime.WorkloadIdentity.Audience, hasUI: *runtime.UI.Enabled,
-		registrationManifest: files[pluginChartManifestFile], pluginManifest: files[pluginChartPluginManifestFile], licenceTrust: pluginManifest.Entitlement.Trust,
+		registrationManifest: files[pluginChartRegistrationManifestFile], pluginManifest: files[pluginChartPluginManifestFile], licenceTrust: pluginManifest.Entitlement.Trust,
 	}, nil
 }

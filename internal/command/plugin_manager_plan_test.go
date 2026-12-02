@@ -105,6 +105,7 @@ case "$tool" in
       echo "Error from server (NotFound): $resource \"$name\" not found" >&2; exit 1
     fi ;;
   helm)
+    shift 2
     case "$1 $2" in
       "list "*) cat "$root/helm-list" 2>/dev/null || echo '[]' ;;
       "get values") cat "$root/helm-values" ;;
@@ -221,7 +222,7 @@ dependencies:
     port: 8443
   package:
     manifestSHA256: "` + samplePackage + "\"\n",
-	pluginChartManifestFile: `{"id":"` + samplePlugin + `","version":"` + samplePluginVersion + `"}`,
+	pluginChartRegistrationManifestFile: `{"id":"` + samplePlugin + `","version":"` + samplePluginVersion + `"}`,
 }
 
 // samplePluginManifest is the plugin manifest of the sample package. It
@@ -479,8 +480,8 @@ func TestPlanRefusesAChartOutsideTheContract(t *testing.T) {
 		replace map[string]string
 		want    string
 	}{
-		"no registration manifest": {replace: map[string]string{pluginChartManifestFile: ""}, want: "files/registration-manifest.json is missing"},
-		"manifest is not JSON":     {replace: map[string]string{pluginChartManifestFile: "id: sample"}, want: "files/registration-manifest.json is not JSON"},
+		"no registration manifest": {replace: map[string]string{pluginChartRegistrationManifestFile: ""}, want: "files/registration-manifest.json is missing"},
+		"manifest is not JSON":     {replace: map[string]string{pluginChartRegistrationManifestFile: "id: sample"}, want: "files/registration-manifest.json is not JSON"},
 		"no runtime alias": {replace: map[string]string{pluginChartMetadataFile: "name: sample-plugin\nversion: 1.2.3\ndependencies:\n- name: native-plugin-runtime\n"},
 			want: "Chart.yaml has no dependency with the alias runtime"},
 		"values of another kind of chart": {replace: map[string]string{pluginChartValuesFile: "replicaCount: 1\nruntime:\n  package:\n    manifestSHA256: abc\n"},

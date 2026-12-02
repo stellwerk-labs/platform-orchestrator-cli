@@ -28,9 +28,9 @@ const (
 	pmCreateChecker = "--" + pluginApplyCreateCheckerFlag
 	pmCheckerToken  = "--" + pluginApplyCheckerTokenFlag
 
-	helmInContext    = " --kube-context " + stubContext
-	helmListRelease  = "helm list -n stellwerk-plugins --filter ^sample-plugin$ -o json" + helmInContext
-	helmGetValues    = "helm get values sample-plugin -n stellwerk-plugins -o json" + helmInContext
+	helmInContext    = "helm --kube-context " + stubContext + " "
+	helmListRelease  = helmInContext + "list -n stellwerk-plugins --filter ^sample-plugin$ -o json"
+	helmGetValues    = helmInContext + "get values sample-plugin -n stellwerk-plugins -o json"
 	kubectlWaitJob   = kubectlInContext + "-n stellwerk-plugins wait --for=condition=complete job/sample-plugin-runtime-migration --timeout=15m"
 	kubectlRollout   = kubectlInContext + "-n stellwerk-plugins rollout status deployment/sample-plugin-runtime --timeout=10m"
 	sampleSiteValues = "sample-plugin-site.yaml"
@@ -138,11 +138,11 @@ func (s *plannedSample) stepCalls() []string {
 }
 
 func (s *plannedSample) helmMigrate() string {
-	return "helm upgrade --install sample-plugin " + s.chart + " -n stellwerk-plugins -f " + s.values + " --set runtime.migration.enabled=true" + helmInContext
+	return helmInContext + "upgrade --install sample-plugin " + s.chart + " -n stellwerk-plugins -f " + s.values + " --set runtime.migration.enabled=true"
 }
 
 func (s *plannedSample) helmRun() string {
-	return "helm upgrade sample-plugin " + s.chart + " -n stellwerk-plugins -f " + s.values + helmInContext
+	return helmInContext + "upgrade sample-plugin " + s.chart + " -n stellwerk-plugins -f " + s.values
 }
 
 // stepOutcomes are the outcomes of the seven steps a run printed, in order.
@@ -197,7 +197,7 @@ func TestApplyInstallsThePlanStepByStep(t *testing.T) {
 	for _, write := range s.fixture.writes() {
 		require.Equal(t, pmApplyReason, write.body["reason"])
 	}
-	require.JSONEq(t, sampleChartFiles[pluginChartManifestFile], string(s.fixture.packages[0].Manifest))
+	require.JSONEq(t, sampleChartFiles[pluginChartRegistrationManifestFile], string(s.fixture.packages[0].Manifest))
 	require.NotContains(t, s.fixture.writes()[0].body, "plugin_manifest", "a chart without a plugin manifest registers the package as before")
 
 	require.Equal(t, cp.PluginInstallationStateActive, item.State)
@@ -330,7 +330,7 @@ func TestApplyRegistersThePluginManifestThePlanNames(t *testing.T) {
 
 func TestApplyAddsThePluginManifestToAPackageRegisteredWithoutIt(t *testing.T) {
 	s := planSampleChart(t, false, withPluginManifest(samplePluginManifest))
-	registration := writeTestFile(t, "registration-manifest.json", sampleChartFiles[pluginChartManifestFile])
+	registration := writeTestFile(t, "registration-manifest.json", sampleChartFiles[pluginChartRegistrationManifestFile])
 	_, _, err := pmRun(s.ctx, pmTestCmd, "register-package", registration, "--"+pluginManagerManifestSHA256Flag, fmt.Sprintf("%x", sha256.Sum256([]byte(samplePluginManifest))),
 		reasonArg, "registered by an octl without --plugin-manifest")
 	require.NoError(t, err)
@@ -383,9 +383,9 @@ func TestApplyContinuesWhereItStopped(t *testing.T) {
 			outcomes: []string{skipped, skipped, done, done, done, done, done},
 		},
 		"the migration upgrade": {
-			stop:     func(s *plannedSample) { s.cluster.failing("helm upgrade --install") },
+			stop:     func(s *plannedSample) { s.cluster.failing("upgrade --install") },
 			resume:   func(s *plannedSample) { s.cluster.failing("") },
-			failed:   "Migrate the database: failed: helm upgrade --install sample-plugin ",
+			failed:   "Migrate the database: failed: " + helmInContext + "upgrade --install sample-plugin ",
 			outcomes: []string{skipped, skipped, skipped, done, done, done, done},
 			calls: func(s *plannedSample) []string {
 				return []string{helmListRelease, s.helmMigrate(), kubectlWaitJob, helmListRelease, s.helmRun(), kubectlRollout}
@@ -401,9 +401,9 @@ func TestApplyContinuesWhereItStopped(t *testing.T) {
 			},
 		},
 		"the runtime upgrade": {
-			stop:     func(s *plannedSample) { s.cluster.failing("helm upgrade sample-plugin") },
+			stop:     func(s *plannedSample) { s.cluster.failing("upgrade sample-plugin") },
 			resume:   func(s *plannedSample) { s.cluster.failing(""); s.helmDeployed(sampleChartVersion, true) },
-			failed:   "Start the runtime: failed: helm upgrade sample-plugin ",
+			failed:   "Start the runtime: failed: " + helmInContext + "upgrade sample-plugin ",
 			outcomes: []string{skipped, skipped, skipped, done, done, done, done},
 			calls: func(s *plannedSample) []string {
 				return []string{helmListRelease, helmGetValues, kubectlWaitJob, helmListRelease, helmGetValues, s.helmRun(), kubectlRollout}

@@ -235,11 +235,11 @@ func (w *pluginManagerWriter) packages() ([]cp.PluginPackage, error) {
 	return r.JSON200.Items, nil
 }
 
-// registerPackage registers the package a registration manifest (JSON)
+// registerPackage registers the package its registration manifest (JSON)
 // describes under the digest of its plugin manifest. pluginManifest is the
 // exact content of that plugin manifest, or nil to register without it.
-func (w *pluginManagerWriter) registerPackage(manifest json.RawMessage, digest string, pluginManifest []byte) (cp.PluginPackage, error) {
-	body := cp.PluginPackagePush{ExpectedRevision: w.revision, Reason: w.reason, ManifestSha256: digest, Manifest: manifest}
+func (w *pluginManagerWriter) registerPackage(registration json.RawMessage, digest string, pluginManifest []byte) (cp.PluginPackage, error) {
+	body := cp.PluginPackagePush{ExpectedRevision: w.revision, Reason: w.reason, ManifestSha256: digest, Manifest: registration}
 	if pluginManifest != nil {
 		body.PluginManifest = &pluginManifest
 	}
@@ -454,7 +454,7 @@ manifest.`,
 		if err != nil {
 			return errors.Wrap(err, "failed to read the registration manifest")
 		}
-		manifest, err := yaml.YAMLToJSON(raw)
+		registration, err := yaml.YAMLToJSON(raw)
 		if err != nil {
 			return errors.Wrap(err, "registration manifest is neither JSON nor YAML")
 		}
@@ -475,7 +475,7 @@ manifest.`,
 		if err != nil {
 			return err
 		}
-		registered, err := w.registerPackage(manifest, digest, pluginManifest)
+		registered, err := w.registerPackage(registration, digest, pluginManifest)
 		if err != nil {
 			return err
 		}

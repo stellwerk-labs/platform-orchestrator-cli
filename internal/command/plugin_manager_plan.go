@@ -185,7 +185,7 @@ installation UUID.`,
 			installations = w.installations
 			plan.Identities.AdmissionCheckerID = recordedAdmissionChecker(installations)
 		}
-		if plan.Checks, err = installChecks(site, plan, chart, installations, unreadable); err != nil {
+		if plan.Checks, err = planChecks(site, plan, chart, installations, unreadable); err != nil {
 			return err
 		}
 		if err := writeInstallPlan(cmd, plan); err != nil {
@@ -211,6 +211,22 @@ installation UUID.`,
 		}
 		return nil
 	},
+}
+
+// planChecks are the checks plan records: whether the Plugin Manager
+// answers, the site checks and what apply would do with the installation.
+// unreadable is why the Plugin Manager could not be read, if it could not.
+func planChecks(site pluginSite, plan installPlan, chart pluginChart, installations []cp.PluginInstallation, unreadable error) ([]planCheck, error) {
+	checks, err := siteChecks(site, plan, chart)
+	if err != nil {
+		return nil, err
+	}
+	installation := planCheck{Name: checkInstallation, Detail: "unknown: the Plugin Manager could not be read"}
+	if unreadable == nil {
+		existing, refusal := plannedInstallation(installations, plan)
+		installation = installationCheck(plan.Plugin.ID, existing, refusal)
+	}
+	return append(append([]planCheck{pluginManagerCheck(unreadable)}, checks...), installation), nil
 }
 
 // flagOrDiscovered returns a site value: the flag's when it is set, else
