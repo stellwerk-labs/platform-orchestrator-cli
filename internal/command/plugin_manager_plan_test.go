@@ -367,6 +367,7 @@ func TestPlanDescribesTheInstallationFromTheChartAndTheCluster(t *testing.T) {
 			ok(checkPluginCAIssuer, "clusterissuers.cert-manager.io plugin-ca"),
 			ok(checkUIIssuer, "clusterissuers.cert-manager.io console-issuer"),
 			ok(checkGatewayClass, "gatewayclasses.gateway.networking.k8s.io envoy"),
+			ok(checkRelease, "namespace stellwerk-plugins has no release sample-plugin"),
 			ok(checkInstallation, "dev.example.sample has no installation"),
 		},
 	}, plan)
@@ -382,9 +383,10 @@ func TestPlanDescribesTheInstallationFromTheChartAndTheCluster(t *testing.T) {
 		kubectlInContext + "-n platform-orchestrator get gateways.gateway.networking.k8s.io -o json",
 		kubectlInContext + "-n platform-orchestrator get certificates.cert-manager.io console-tls -o json",
 	}, calls[1:6])
-	for _, call := range calls[6:] {
+	for _, call := range calls[6 : len(calls)-1] {
 		require.Regexp(t, "^"+kubectlInContext+`(-n stellwerk-plugins )?get \S+ \S+ -o name$`, call, "a check only reads, in the plan's context")
 	}
+	require.Equal(t, helmListRelease, calls[len(calls)-1])
 }
 
 func TestPlanReadsAChartArchiveAndAPinnedOCIReference(t *testing.T) {
@@ -436,9 +438,10 @@ func TestPlanFlagsOverrideWhatTheClusterSays(t *testing.T) {
 	}, runtime["ui"])
 	calls := cluster.calls()
 	require.Equal(t, "kubectl --context laptop get namespaces kube-system -o json", calls[0])
-	for _, call := range calls[1:] {
+	for _, call := range calls[1 : len(calls)-1] {
 		require.Regexp(t, `^kubectl --context laptop (-n plugins )?get \S+ \S+ -o name$`, call, "only the checks read the cluster, in the named context")
 	}
+	require.Equal(t, "helm --kube-context laptop list --all -n plugins --filter ^sample$ -o json", calls[len(calls)-1])
 }
 
 func TestPlanNamesTheFlagForWhatItCannotDiscover(t *testing.T) {

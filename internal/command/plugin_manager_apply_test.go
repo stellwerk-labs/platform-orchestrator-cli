@@ -9,7 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"strings"
+	"slices"
 	"testing"
 
 	"github.com/google/uuid"
@@ -29,7 +29,7 @@ const (
 	pmCheckerToken  = "--" + pluginApplyCheckerTokenFlag
 
 	helmInContext     = "helm --kube-context " + stubContext + " "
-	helmListRelease   = helmInContext + "list -n stellwerk-plugins --filter ^sample-plugin$ -o json"
+	helmListRelease   = helmInContext + "list --all -n stellwerk-plugins --filter ^sample-plugin$ -o json"
 	helmGetValues     = helmInContext + "get values sample-plugin -n stellwerk-plugins -o json"
 	kubectlWaitJob    = kubectlInContext + "-n stellwerk-plugins wait --for=condition=complete job/sample-plugin-runtime-migration --timeout=15m"
 	kubectlRollout    = kubectlInContext + "-n stellwerk-plugins rollout status deployment/sample-plugin-runtime --timeout=10m"
@@ -126,16 +126,11 @@ func (s *plannedSample) helmDeployed(chartVersion string, migrating bool) {
 	s.cluster.put("helm-list", `[{"name":"sample-plugin","namespace":"stellwerk-plugins","status":"deployed","chart":"sample-plugin-`+chartVersion+`"}]`)
 }
 
-// stepCalls are the calls of the Helm phases: every call but those of the
-// preflight, which reads the kubeconfig and the objects the checks name.
+// stepCalls are the calls of the Helm phases: every call after the
+// preflight, which ends with the release check's 'helm list'.
 func (s *plannedSample) stepCalls() []string {
-	var calls []string
-	for _, call := range s.cluster.calls() {
-		if call != kubectlClusterUID && !strings.Contains(call, " -o name") {
-			calls = append(calls, call)
-		}
-	}
-	return calls
+	calls := s.cluster.calls()
+	return calls[slices.Index(calls, helmListRelease)+1:]
 }
 
 func (s *plannedSample) helmMigrate() string {
@@ -174,6 +169,7 @@ func TestApplyInstallsThePlanStepByStep(t *testing.T) {
 		kubectlInContext + "get clusterissuers.cert-manager.io plugin-ca -o name",
 		kubectlInContext + "get clusterissuers.cert-manager.io console-issuer -o name",
 		kubectlInContext + "get gatewayclasses.gateway.networking.k8s.io envoy -o name",
+		helmListRelease,
 		helmListRelease,
 		s.helmMigrate(),
 		kubectlWaitJob,
@@ -285,7 +281,11 @@ func TestApplyRunsTheChecksAgainAndRefusesWhileOneFails(t *testing.T) {
 	require.Empty(t, s.stepCalls(), "only the kubeconfig was read besides the checks")
 
 	_, _, err = s.apply("--"+pluginApplySkipCheckFlag, "cloudnative-pg")
-	require.ErrorContains(t, err, "unknown check 'cloudnative-pg': the checks are plugin-manager, chart, namespace, pull-secret, gateway-public-key, core-api-ca, cert-manager-crd, cloudnative-pg-crd, plugin-ca-issuer, ui-issuer, gateway-class, installation")
+	require.ErrorContains(t, err, "unknown check 'cloudnative-pg': the checks are chart, namespace, pull-secret, gateway-public-key, core-api-ca, cert-manager-crd, cloudnative-pg-crd, plugin-ca-issuer, ui-issuer, gateway-class, release, installation")
+	for _, check := range []string{checkChart, checkRelease, checkInstallation} {
+		_, _, err = s.apply("--"+pluginApplySkipCheckFlag, check)
+		require.EqualError(t, err, "check "+check+" cannot be skipped: apply would act on something the plan does not describe")
+	}
 
 	// The plan still records both checks as passed: the fresh results decide,
 	// so a fixed problem needs no new plan and a skipped one is named.
@@ -294,6 +294,24 @@ func TestApplyRunsTheChecksAgainAndRefusesWhileOneFails(t *testing.T) {
 	require.NoError(t, err)
 	require.Contains(t, stderr, "Check cloudnative-pg-crd failed and is skipped: ")
 	require.Equal(t, cp.PluginInstallationStateActive, s.installation().State)
+}
+
+func TestApplyRefusesToTakeOverTheReleaseOfAnotherChart(t *testing.T) {
+	s := planSample(t, false)
+	for _, foreign := range []string{"someone-elses-app-4.0.0", "sample-plugin-extras-1.0.0"} {
+		s.cluster.put("helm-list", `[{"name":"sample-plugin","namespace":"stellwerk-plugins","status":"deployed","chart":"`+foreign+`"}]`)
+
+		_, stderr, err := s.apply()
+		require.ErrorContains(t, err, "fix the failed checks (release)")
+		require.Contains(t, stderr, "Check release failed: release sample-plugin in namespace stellwerk-plugins runs chart "+foreign+", not sample-plugin: plan again with another --release\n")
+		require.Empty(t, s.fixture.writes())
+		require.Empty(t, s.stepCalls(), "Helm does not touch the release")
+	}
+
+	// A release of the plan's chart, in whatever version or state, is the plugin's own.
+	s.cluster.put("helm-list", `[{"name":"sample-plugin","namespace":"stellwerk-plugins","status":"failed","chart":"sample-plugin-1.2.2"}]`)
+	_, _, err := s.apply()
+	require.NoError(t, err)
 }
 
 func TestApplyRefusesAChartThatChangedSinceThePlan(t *testing.T) {

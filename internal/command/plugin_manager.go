@@ -83,7 +83,7 @@ func pluginManagerError(op string, status int, raw []byte, installationID string
 	case pluginWorkUnsettled:
 		return errors.Errorf("%s. Core still holds work of this plugin (operation grants, dispatches or Module reservations) and uninstall has no force option. Stop new work with 'octl plugin-manager disable %s --%s <text>', let the running work settle, then uninstall again", refused, installationID, reasonFlag)
 	case pluginInstallationExists:
-		return errors.Errorf("%s. Continue the existing installation with the same command and --%s", refused, pluginManagerResumeFlag)
+		return errors.Errorf("%s. Continue the existing installation: run 'install' again with --%s, or 'apply' again with the same plan", refused, pluginManagerResumeFlag)
 	case pluginWorkloadBindingMissing:
 		return errors.Errorf("%s. The binding names the installation UUID, so it can only exist after the installation: create it for installation %s with "+
 			"'octl plugin-manager create-identities %s' (or in IAM: POST /plugin-workload-bindings with platform_principal, platform permission plugin_workload_binding_write), then run the command again", refused, installationID, installationID)

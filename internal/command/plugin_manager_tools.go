@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"os/exec"
+	"regexp"
 	"strings"
 
 	"github.com/pkg/errors"
@@ -62,6 +63,33 @@ func (c pluginSite) kubectl(args ...string) (string, error) {
 
 func (c pluginSite) helm(args ...string) (string, error) {
 	return toolOutput(c.ctx, "helm", append([]string{"--kube-context", c.kubeContext}, args...)...)
+}
+
+// helmRelease is what 'helm list' tells about a release. Chart is
+// <chart name>-<chart version>.
+type helmRelease struct {
+	Name   string `json:"name"`
+	Status string `json:"status"`
+	Chart  string `json:"chart"`
+}
+
+// release returns the Helm release of that name in the namespace, in any
+// state, or nil when there is none.
+func (c pluginSite) release(namespace, name string) (*helmRelease, error) {
+	out, err := c.helm("list", "--all", "-n", namespace, "--filter", "^"+regexp.QuoteMeta(name)+"$", "-o", "json")
+	if err != nil {
+		return nil, err
+	}
+	var releases []helmRelease
+	if err := json.Unmarshal([]byte(out), &releases); err != nil {
+		return nil, errors.Wrap(err, "helm list answered no JSON")
+	}
+	for _, release := range releases {
+		if release.Name == name {
+			return &release, nil
+		}
+	}
+	return nil, nil
 }
 
 // kubectlJSON decodes the JSON form of what a kubectl call reads.

@@ -566,7 +566,7 @@ func TestPluginManagerInstallResumesFromTheRecordedState(t *testing.T) {
 
 	fixture.activationRefusal = ""
 	_, _, err = pmRun(ctx, pmInstallArgs()...)
-	require.ErrorContains(t, err, "(plugin_installation_exists): The plugin already has an installation. Resume, upgrade or reinstall that installation, or purge it first. Continue the existing installation with the same command and --resume")
+	require.ErrorContains(t, err, "(plugin_installation_exists): The plugin already has an installation. Resume, upgrade or reinstall that installation, or purge it first. Continue the existing installation: run 'install' again with --resume, or 'apply' again with the same plan")
 	require.Equal(t, revision, fixture.revision)
 
 	fixture.clearRequests()

@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 
@@ -61,7 +60,8 @@ The command refuses a plan written for another Core API URL or another cluster: 
 cluster's kube-system namespace next to the kube context, and a context of the same name that reaches another cluster
 is refused before anything else. It passes the plan's context to every kubectl and helm call and never uses the
 current context. It runs the plan's preflight checks again and refuses while one fails; --` + pluginApplySkipCheckFlag + `
-accepts a named failure, for example ` + checkCloudNativePG + ` with an external database.
+accepts a named failure, for example ` + checkCloudNativePG + ` with an external database. The checks ` + checkChart + `, ` + checkRelease + ` and
+` + checkInstallation + ` cannot be skipped.
 
 When the plan names no admission checker and Core records none, this is the first plugin of the Core. The command then
 stops before it creates identities: the checker's token is shown once and has to be configured in the Data Plane.
@@ -146,13 +146,11 @@ func newPluginApply(cmd *cobra.Command, planFile string) (*pluginApply, error) {
 		return nil, err
 	}
 	existing, refusal := plannedInstallation(a.w.installations, plan)
-	checks = append(append([]planCheck{pluginManagerCheck(nil)}, checks...), installationCheck(plan.Plugin.ID, existing, refusal))
+	checks = append(checks, installationCheck(plan.Plugin.ID, existing, refusal))
 	skip, _ := cmd.Flags().GetStringSlice(pluginApplySkipCheckFlag)
 	if err := refuseFailedChecks(checks, skip); err != nil {
 		return nil, err
 	}
-	// A skipped check may hide an installation that cannot be continued: it
-	// counts as none, and Core refuses to create a second one.
 	a.installation = existing
 	if a.valuesFile, _ = cmd.Flags().GetString(pluginApplyValuesOutFlag); a.valuesFile == "" {
 		a.valuesFile = filepath.Join(filepath.Dir(planFile), plan.Release+"-site.yaml")
@@ -185,6 +183,9 @@ func refuseFailedChecks(checks []planCheck, skip []string) error {
 	for _, name := range skip {
 		if !slices.Contains(names, name) {
 			return errors.Errorf("unknown check '%s': the checks are %s", name, strings.Join(names, ", "))
+		}
+		if slices.Contains(unskippableChecks, name) {
+			return errors.Errorf("check %s cannot be skipped: apply would act on something the plan does not describe", name)
 		}
 	}
 	for _, check := range checks {
@@ -409,23 +410,14 @@ func (a *pluginApply) startRuntime() (string, error) {
 // upgraded with, when it is deployed with the plan's chart. Anything else is
 // nil: the phase has to run.
 func (a *pluginApply) deployedValues() (map[string]any, error) {
-	out, err := a.site.helm("list", "-n", a.plan.Namespace, "--filter", "^"+regexp.QuoteMeta(a.plan.Release)+"$", "-o", "json")
+	release, err := a.site.release(a.plan.Namespace, a.plan.Release)
 	if err != nil {
 		return nil, err
 	}
-	var releases []struct {
-		Name   string `json:"name"`
-		Status string `json:"status"`
-		Chart  string `json:"chart"`
-	}
-	if err := json.Unmarshal([]byte(out), &releases); err != nil {
-		return nil, errors.Wrap(err, "helm list answered no JSON")
-	}
-	chart := a.plan.Chart.Name + "-" + a.plan.Chart.Version
-	if len(releases) != 1 || releases[0].Name != a.plan.Release || releases[0].Status != "deployed" || releases[0].Chart != chart {
+	if release == nil || release.Status != "deployed" || release.Chart != a.plan.Chart.Name+"-"+a.plan.Chart.Version {
 		return nil, nil
 	}
-	out, err = a.site.helm("get", "values", a.plan.Release, "-n", a.plan.Namespace, "-o", "json")
+	out, err := a.site.helm("get", "values", a.plan.Release, "-n", a.plan.Namespace, "-o", "json")
 	if err != nil {
 		return nil, err
 	}

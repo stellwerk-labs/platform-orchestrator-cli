@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/pkg/errors"
+	"golang.org/x/mod/semver"
 
 	cp "github.com/stellwerk-labs/platform-orchestrator-cli/clients/platform-orchestrator-cp"
 )
@@ -17,6 +18,7 @@ const (
 
 	checkPluginManager    = "plugin-manager"
 	checkChart            = "chart"
+	checkRelease          = "release"
 	checkNamespace        = "namespace"
 	checkPullSecret       = "pull-secret"
 	checkGatewayPublicKey = "gateway-public-key"
@@ -28,6 +30,11 @@ const (
 	checkGatewayClass     = "gateway-class"
 	checkInstallation     = "installation"
 )
+
+// unskippableChecks guard against apply acting on something the plan does not
+// describe: another chart, another chart's release, an installation it
+// cannot continue.
+var unskippableChecks = []string{checkChart, checkRelease, checkInstallation}
 
 type planCheck struct {
 	Name   string `json:"name"`
@@ -121,6 +128,7 @@ func siteChecks(site pluginSite, plan installPlan, chart pluginChart) ([]planChe
 		exist(checkPluginCAIssuer, "", "clusterissuers.cert-manager.io", objects.BackendTLS.IssuerRef.Name),
 		exist(checkUIIssuer, "", "clusterissuers.cert-manager.io", objects.Runtime.UI.Gateway.IssuerName),
 		exist(checkGatewayClass, "", "gatewayclasses.gateway.networking.k8s.io", objects.Runtime.UI.Gateway.ClassName),
+		releaseCheck(site, plan),
 	}, nil
 }
 
@@ -143,6 +151,23 @@ func chartCheck(plan installPlan, chart pluginChart) planCheck {
 			plan.Chart.Reference, chart.name, chart.version, chart.manifestSHA256, pluginManifest)}
 	}
 	return planCheck{Name: checkChart, OK: true, Detail: fmt.Sprintf("%s %s follows the plugin chart contract", chart.name, chart.version)}
+}
+
+// releaseCheck refuses a Helm release of another chart under the plan's
+// release name: upgrading it to the plugin chart would delete what it runs.
+func releaseCheck(site pluginSite, plan installPlan) planCheck {
+	release, err := site.release(plan.Namespace, plan.Release)
+	switch {
+	case err != nil:
+		return planCheck{Name: checkRelease, Detail: err.Error()}
+	case release == nil:
+		return planCheck{Name: checkRelease, OK: true, Detail: fmt.Sprintf("namespace %s has no release %s", plan.Namespace, plan.Release)}
+	}
+	version, ours := strings.CutPrefix(release.Chart, plan.Chart.Name+"-")
+	if !ours || !semver.IsValid("v"+strings.TrimPrefix(version, "v")) {
+		return planCheck{Name: checkRelease, Detail: fmt.Sprintf("release %s in namespace %s runs chart %s, not %s: plan again with another --%s", plan.Release, plan.Namespace, release.Chart, plan.Chart.Name, pluginPlanReleaseFlag)}
+	}
+	return planCheck{Name: checkRelease, OK: true, Detail: fmt.Sprintf("release %s runs %s (%s)", plan.Release, release.Chart, release.Status)}
 }
 
 // installationCheck reports what plannedInstallation found for the plugin.

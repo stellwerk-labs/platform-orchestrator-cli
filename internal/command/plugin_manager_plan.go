@@ -143,8 +143,8 @@ of the Core: the checker is left empty and 'apply' stops before it creates ident
 
 Preflight checks are recorded with the plan, passed or failed:
 ` + checkPluginManager + `, ` + checkChart + `, ` + checkNamespace + `, ` + checkPullSecret + `, ` + checkGatewayPublicKey + `, ` + checkCoreAPICA + `, ` + checkCertManager + `, ` + checkCloudNativePG + `,
-` + checkPluginCAIssuer + `, ` + checkUIIssuer + `, ` + checkGatewayClass + ` and ` + checkInstallation + `. A failed check does not stop the plan: fix it and
-apply, which runs the checks again.
+` + checkPluginCAIssuer + `, ` + checkUIIssuer + `, ` + checkGatewayClass + `, ` + checkRelease + ` (no release of another chart has the release name) and
+` + checkInstallation + `. A failed check does not stop the plan: fix it and apply, which runs the checks again.
 
 Nothing in Core or in the cluster changes, and the plan contains no secret. Edit its siteValues freely before
 applying, for example to add runtime.hostAliases: 'apply' passes them to Helm as they are and only adds the
