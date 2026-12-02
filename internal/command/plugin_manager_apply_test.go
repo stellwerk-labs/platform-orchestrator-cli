@@ -33,7 +33,8 @@ const (
 	helmListRelease   = helmInContext + "list --all -n stellwerk-plugins --filter ^sample-plugin$ -o json"
 	helmGetValues     = helmInContext + "get values sample-plugin -n stellwerk-plugins -o json"
 	kubectlGetJob     = kubectlInContext + "-n stellwerk-plugins get jobs.batch sample-plugin-runtime-migration --ignore-not-found -o json"
-	kubectlDeleteJob  = kubectlInContext + "-n stellwerk-plugins delete jobs.batch sample-plugin-runtime-migration"
+	kubectlDeleteJob  = kubectlInContext + "-n stellwerk-plugins delete jobs.batch sample-plugin-runtime-migration --cascade=foreground"
+	stubMigrationJob  = stubNamespace + "/jobs.batch/sample-plugin-runtime-migration"
 	kubectlRollout    = kubectlInContext + "-n stellwerk-plugins rollout status deployment/sample-plugin-runtime --timeout=10m0s"
 	kubectlClusterUID = kubectlInContext + "get namespaces kube-system -o json"
 	sampleSiteValues  = "sample-plugin-site.yaml"
@@ -474,9 +475,12 @@ func TestApplyContinuesWhereItStopped(t *testing.T) {
 		},
 		"a failed migration Job": {
 			stop: func(s *plannedSample) {
-				s.cluster.put("migration-job", `{"status":{"conditions":[{"type":"Failed","status":"True","reason":"BackoffLimitExceeded","message":"Job has reached the specified backoff limit"}]}}`)
+				s.cluster.put("migration-job-status", `{"conditions":[{"type":"Failed","status":"True","reason":"BackoffLimitExceeded","message":"Job has reached the specified backoff limit"}]}`)
 			},
-			resume: func(s *plannedSample) { s.cluster.remove("migration-job"); s.helmDeployed(sampleChartVersion, true) },
+			resume: func(s *plannedSample) {
+				s.cluster.remove("migration-job-status")
+				s.helmDeployed(sampleChartVersion, true)
+			},
 			failed: "Migrate the database: failed: job/sample-plugin-runtime-migration failed (BackoffLimitExceeded: Job has reached the specified backoff limit); the next run deletes it and migrates again. " +
 				"Read the migration with 'kubectl --context reference -n stellwerk-plugins logs job/sample-plugin-runtime-migration'",
 			outcomes: []string{skipped, skipped, skipped, done, done, done, done},
@@ -612,20 +616,53 @@ func TestApplyMigratesAgainWhenTheReleaseDoesNotHoldThePlan(t *testing.T) {
 
 	// The release is in its migration phase, but the Job is gone: it runs again.
 	s.helmDeployed(sampleChartVersion, true)
-	s.cluster.remove(stubNamespace + "/jobs.batch/sample-plugin-runtime-migration")
+	s.cluster.remove(stubMigrationJob)
 	s.cluster.calls()
 	_, _, err = s.apply()
 	require.ErrorContains(t, err, "Activate the installation: failed: ")
 	require.Equal(t, []string{helmListRelease, helmGetValues, kubectlGetJob, s.helmMigrate(), kubectlGetJob, helmListRelease, helmGetValues, s.helmRun(), kubectlRollout}, s.stepCalls())
 
-	// The plan's chart and values, but a release Helm does not report deployed: both phases run.
-	for _, status := range []string{"failed", "pending-upgrade"} {
-		s.helmDeployed(sampleChartVersion, false)
-		s.cluster.put("helm-list", `[{"name":"sample-plugin","namespace":"stellwerk-plugins","status":"`+status+`","chart":"sample-plugin-`+sampleChartVersion+`"}]`)
+	// The plan's chart and values, but a release whose last upgrade failed: both phases run.
+	s.helmDeployed(sampleChartVersion, false)
+	s.cluster.put("helm-list", `[{"name":"sample-plugin","namespace":"stellwerk-plugins","status":"failed","chart":"sample-plugin-`+sampleChartVersion+`"}]`)
+	s.cluster.calls()
+	_, _, err = s.apply()
+	require.ErrorContains(t, err, "Activate the installation: failed: ")
+	require.Equal(t, []string{helmListRelease, kubectlGetJob, kubectlDeleteJob, s.helmMigrate(), kubectlGetJob, helmListRelease, s.helmRun(), kubectlRollout}, s.stepCalls())
+}
+
+func TestApplyTouchesOnlyAFinishedMigrationJobOfItsRelease(t *testing.T) {
+	// A run stopped at the activation; another chart version is deployed since, so the migration has to run again.
+	s := planSample(t, false)
+	s.fixture.activationRefusal = pmTestUnreachable
+	_, _, err := s.apply()
+	require.ErrorContains(t, err, "Activate the installation: failed: ")
+	s.helmDeployed("1.2.2", false)
+	job := `{"metadata":{"annotations":{"meta.helm.sh/release-name":"sample-plugin","meta.helm.sh/release-namespace":"stellwerk-plugins"}},"status":{}}`
+
+	for _, test := range []struct {
+		name, job, helmList, want string
+	}{
+		{name: "a Job of no release", job: `{"status":{"conditions":[{"type":"Complete","status":"True"}]}}`,
+			want: `Migrate the database: failed: job/sample-plugin-runtime-migration in namespace stellwerk-plugins does not belong to release sample-plugin, Helm's annotations name release "" in namespace ""`},
+		{name: "a running Job", job: job,
+			want: "Migrate the database: failed: job/sample-plugin-runtime-migration is still running with other values than the plan's: another migration of release sample-plugin is under way; wait until it ends"},
+		{name: "a release Helm is still upgrading", job: job, helmList: `[{"name":"sample-plugin","namespace":"stellwerk-plugins","status":"pending-upgrade","chart":"sample-plugin-1.2.2"}]`,
+			want: "nothing was changed: fix the failed checks (release)"},
+	} {
+		s.cluster.put(stubMigrationJob, test.job)
+		if test.helmList != "" {
+			s.cluster.put("helm-list", test.helmList)
+		}
 		s.cluster.calls()
-		_, _, err = s.apply()
-		require.ErrorContains(t, err, "Activate the installation: failed: ")
-		require.Equal(t, []string{helmListRelease, kubectlGetJob, kubectlDeleteJob, s.helmMigrate(), kubectlGetJob, helmListRelease, s.helmRun(), kubectlRollout}, s.stepCalls(), status)
+		_, stderr, err := s.apply()
+		require.ErrorContains(t, err, test.want, test.name)
+		require.Equal(t, test.job, readTestFile(t, filepath.Join(s.cluster.dir, stubContext, stubMigrationJob)), "%s: the Job is left alone", test.name)
+		require.NotContains(t, strings.Join(s.cluster.calls(), "\n"), " upgrade ", test.name)
+		if test.helmList != "" {
+			require.Contains(t, stderr, "Check release failed: release sample-plugin is pending-upgrade: a Helm operation on it is under way or was interrupted; "+
+				"wait for it, or settle it with 'helm history' and 'helm rollback', then run the command again\n")
+		}
 	}
 }
 

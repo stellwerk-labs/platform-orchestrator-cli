@@ -458,12 +458,20 @@ func (a *pluginApply) migrate() (string, error) {
 		return "", err
 	}
 	// Helm can neither rerun a failed Job nor change the template of an
-	// existing one. The Job is the plan's own, named exactly, in the plan's
-	// namespace: it is deleted and the phase runs again.
+	// existing one: a finished Job of this release, named exactly, in the
+	// plan's namespace, is deleted and the phase runs again. Any other Job is
+	// left alone.
 	rerun := job == nil || job.failed || !sameValues(deployed, migrating)
 	if job != nil && rerun {
+		switch {
+		case job.release != a.plan.Release || job.namespace != a.plan.Namespace:
+			return "", errors.Errorf("job/%s in namespace %s does not belong to release %s, Helm's annotations name release %q in namespace %q: apply deletes only "+
+				"the migration Job of its own release; remove that Job yourself if nothing needs it", a.migrationJob(), a.plan.Namespace, a.plan.Release, job.release, job.namespace)
+		case !job.complete && !job.failed:
+			return "", errors.Errorf("job/%s is still running with other values than the plan's: another migration of release %s is under way; wait until it ends", a.migrationJob(), a.plan.Release)
+		}
 		infoMessageF("Deleting job/%s (%s) to run the migration again.", a.migrationJob(), job)
-		if _, err := a.site.kubectl("-n", a.plan.Namespace, "delete", "jobs.batch", a.migrationJob()); err != nil {
+		if _, err := a.site.kubectl("-n", a.plan.Namespace, "delete", "jobs.batch", a.migrationJob(), "--cascade=foreground"); err != nil {
 			return "", err
 		}
 	}
@@ -477,20 +485,19 @@ func (a *pluginApply) migrate() (string, error) {
 	return "", a.awaitMigration()
 }
 
-// jobState is what the conditions of a Job say.
+// jobState is what the conditions of a Job say, and the release and
+// namespace Helm's annotations name as its owner.
 type jobState struct {
-	complete, failed bool
-	reason           string
+	complete, failed   bool
+	reason             string
+	release, namespace string
 }
 
 func (j jobState) String() string {
-	switch {
-	case j.complete:
+	if j.complete {
 		return "complete"
-	case j.failed:
-		return "failed: " + j.reason
 	}
-	return "running"
+	return "failed: " + j.reason
 }
 
 // migrationJobState reads the migration Job, nil while there is none.
@@ -500,6 +507,9 @@ func (a *pluginApply) migrationJobState() (*jobState, error) {
 		return nil, err
 	}
 	var job struct {
+		Metadata struct {
+			Annotations map[string]string `json:"annotations"`
+		} `json:"metadata"`
 		Status struct {
 			Conditions []struct {
 				Type, Status, Reason, Message string
@@ -509,7 +519,7 @@ func (a *pluginApply) migrationJobState() (*jobState, error) {
 	if err := json.Unmarshal([]byte(out), &job); err != nil {
 		return nil, errors.Wrapf(err, "kubectl answered no JSON for job/%s", a.migrationJob())
 	}
-	state := &jobState{}
+	state := &jobState{release: job.Metadata.Annotations["meta.helm.sh/release-name"], namespace: job.Metadata.Annotations["meta.helm.sh/release-namespace"]}
 	for _, condition := range job.Status.Conditions {
 		if condition.Status != "True" {
 			continue

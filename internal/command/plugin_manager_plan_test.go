@@ -74,7 +74,8 @@ var verifiedChartPath = regexp.MustCompile(`\S*/octl-verified-chart-[0-9]+/chart
 //	<context>/<namespace or _>/<resource>/_list    what listing the resource answers
 //	<context>/raw/<path>                   what 'kubectl get --raw <path>' answers
 //	<context>/helm-list, helm-values       what 'helm list' and 'helm get values' answer
-//	<context>/migration-job                the migration Job 'helm upgrade --install' creates (default: complete)
+//	<context>/migration-job-status         the status of the migration Job 'helm upgrade --install' creates (default:
+//	                                       complete); that upgrade fails while the Job exists, as Helm does
 //	deployed-chart, deployed-chart-path    the chart 'helm upgrade' was handed last, and its path
 //
 // A call without the context of a cluster finds nothing and fails, so every
@@ -132,9 +133,12 @@ case "$tool" in
       "list "*) cat "$root/helm-list" 2>/dev/null || echo '[]' ;;
       "get values") cat "$root/helm-values" ;;
       "upgrade --install")
+        job="$root/$6/jobs.batch/$3-runtime-migration"
+        if [ -e "$job" ]; then echo "Error: UPGRADE FAILED: cannot patch \"$3-runtime-migration\" with kind Job: spec.template: field is immutable" >&2; exit 1; fi
         cp "$4" "$STUB_CLUSTER/deployed-chart"; echo "$4" > "$STUB_CLUSTER/deployed-chart-path"
-        job="$root/$6/jobs.batch/$3-runtime-migration"; mkdir -p "$(dirname "$job")"
-        cat "$root/migration-job" > "$job" 2>/dev/null || echo '{"status":{"conditions":[{"type":"Complete","status":"True"}]}}' > "$job" ;;
+        mkdir -p "$(dirname "$job")"
+        status=$(cat "$root/migration-job-status" 2>/dev/null || echo '{"conditions":[{"type":"Complete","status":"True"}]}')
+        echo '{"metadata":{"annotations":{"meta.helm.sh/release-name":"'"$3"'","meta.helm.sh/release-namespace":"'"$6"'"}},"status":'"$status"'}' > "$job" ;;
       "upgrade "*) cp "$3" "$STUB_CLUSTER/deployed-chart"; echo "$3" > "$STUB_CLUSTER/deployed-chart-path" ;;
     esac ;;
 esac

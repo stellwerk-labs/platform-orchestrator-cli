@@ -160,7 +160,8 @@ func pluginManagerCheck(unreadable error) planCheck {
 }
 
 // releaseCheck refuses a Helm release of another chart under the plan's
-// release name: upgrading it to the plugin chart would delete what it runs.
+// release name, since upgrading it to the plugin chart would delete what it
+// runs, and a release a Helm operation still holds.
 func releaseCheck(site pluginSite, plan installPlan) planCheck {
 	release, err := site.release(plan.Namespace, plan.Release)
 	switch {
@@ -172,6 +173,10 @@ func releaseCheck(site pluginSite, plan installPlan) planCheck {
 	version, ours := strings.CutPrefix(release.Chart, plan.Chart.Name+"-")
 	if !ours || !semver.IsValid("v"+strings.TrimPrefix(version, "v")) {
 		return planCheck{Name: checkRelease, Detail: fmt.Sprintf("release %s in namespace %s runs chart %s, not %s: plan again with another --%s", plan.Release, plan.Namespace, release.Chart, plan.Chart.Name, pluginPlanReleaseFlag)}
+	}
+	if strings.HasPrefix(release.Status, "pending-") || release.Status == "uninstalling" {
+		return planCheck{Name: checkRelease, Detail: fmt.Sprintf("release %s is %s: a Helm operation on it is under way or was interrupted; wait for it, or settle it "+
+			"with 'helm history' and 'helm rollback', then run the command again", plan.Release, release.Status)}
 	}
 	return planCheck{Name: checkRelease, OK: true, Detail: fmt.Sprintf("release %s runs %s (%s)", plan.Release, release.Chart, release.Status)}
 }
