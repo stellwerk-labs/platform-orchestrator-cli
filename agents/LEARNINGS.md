@@ -70,3 +70,12 @@ testifylint's encoded-compare flags `require.Equal` on JSON-looking strings, als
 Run the pinned lint before every commit, not only before the last: a finding in an earlier local commit can then only be fixed by another commit, since history is not rewritten.
 A `local-candidate` Core contract makes `make check-api-specs` and `TestCoreContractMatchesRecordedSource` need `CP_SPEC_PATH` (the Control Plane's `openapi/spec.yaml`). The pinned golangci-lint 2.11.4 installs from the module cache into a scratch `GOBIN` with `go install ...@v2.11.4` under `GOTOOLCHAIN=go1.26.11`.
 A commit that depends on an uncommitted vendored contract is verified in a throwaway `git worktree` of the commit with the contract files copied in.
+
+## 2026-12-02: plan and apply after the independent review
+
+A mutation that makes apply wait for something that never comes hangs the test; run mutations with `go test -timeout 60s` so they fail fast instead of blocking the session.
+The kubectl and helm stub only proves what it models: give it the behaviour of the real tool where a test depends on it (`delete`, `--ignore-not-found`, the Job a migration upgrade creates, Helm's release-name rules), or a probe can pass end to end that real Helm would refuse.
+Validation that refuses a field is only useful before anything reads that field: a chart reference must be checked before `helm pull`, the chart digest before the fields derived from the chart.
+Helm's archive loader drops the first path element and cleans the rest; reading a chart archive any other way reads other files than Helm deploys.
+Checking the cluster through kubectl does not pin helm: HELM_KUBEAPISERVER and the other HELM_KUBE* variables override helm's kube context.
+A resource name is no proof of ownership: before deleting what a chart created, check Helm's meta.helm.sh/release-name and release-namespace annotations, and leave anything running alone.
