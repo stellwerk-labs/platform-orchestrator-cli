@@ -133,3 +133,22 @@ runtime, schema, dependency or version changes. Focused documentation checks cov
 text, links, file hashes and applicable generator templates; the full functional
 suite was not rerun because the qualified application code is unchanged.
 See DECISIONS.md and LEARNINGS.md for scope and documentation maintenance guidance.
+
+## 2026-12-02: Environment hand-over command
+
+Added `octl environments hand-over-runner` for the Data Plane's irreversible
+Environment hand-over from a job Runner to one Native Runner, with help text on
+the empty-state and registration-binding checks, the README section and seven
+HTTP fixture tests against the real generated client. Placement, flags, prompt and
+unknown-outcome handling are in DECISIONS.md; generator and mutation notes are in
+LEARNINGS.md. Every test was proven to fail on a compiling production mutation
+(13 mutations). A fresh clean-code review found no must-fix; its corrections to
+the blocker wording, the 500 case and test helpers were applied, and the shared
+printer pre-run and test context copies are left for a structural follow-up.
+
+Built against the unpublished DP contract (local commit `aef7015`), vendored and
+regenerated locally but not committed. Validation with Go 1.26.11, `GOWORK=off`,
+`GOENV=off`: `make generate` deterministic; `internal/command` and root tests
+passed with `DP_SPEC_PATH` set (541 tests, 2 existing skips); pinned
+golangci-lint v2.11.4 reported 0 issues; `make check-api-specs` passed with
+`DP_SPEC_PATH`. No push, no PR, no remote operation: the repository is public.

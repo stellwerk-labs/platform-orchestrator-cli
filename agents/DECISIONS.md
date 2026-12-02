@@ -89,3 +89,33 @@ Mark Deployment Pipelines as an RC feature, separate from the current stable rel
 Preserve direct Apply as the built-in default; publishing a recipe alone changes no default.
 This documentation correction changes no runtime, schema, dependency or RC version
 and does not invalidate the existing functional qualification.
+
+## 2026-12-02: Environment hand-over command
+
+`octl environments hand-over-runner <project-id> <environment-id>` calls the Data
+Plane's `handOverEnvironmentRunner`. Actions on an object type live in a plural
+noun group (`octl deployments cancel-queued`, `octl plugin-manager disable`) while
+reads stay under `octl get`, so the command opens an `environments` group. Its name
+mirrors the route, which the Data Plane operator doc uses. Rejected: a top-level
+verb like `rollback` (deployment workflows), `octl deployments` (wrong noun) and
+`octl update environment` (Core fields).
+
+Flags follow existing names: positional project and environment with `--org`,
+`--runner` (as in runner-rule filters), required `--reason`, `--dry-run`,
+`--no-prompt` and the group's `-o json|yaml`. `--attest-legacy-writers-stopped`
+spells out the API field because it is an attestation. A real run confirms like
+`delete environment`: an irreversibility warning, then the operator types
+`<project>/<env>`. A dry run never prompts. No bulk mode.
+
+Every 5xx or transport error of a real run reports an unknown outcome, not only
+503: the Data Plane answers 500 when Core committed but its own record failed, and a
+dropped connection after sending is equally unknown. Repeating the same command
+finishes or clears the hand-over. A dry run records nothing, so its failure says so
+instead of warning about a fence. A refusal lists every blocker the answer
+carries (the Data Plane's, then Core's first failed precondition) with deployment
+IDs and exits 1; a passing dry run exits 0, so scripts can gate on it.
+
+The Data Plane contract with this route is unpublished (local DP commit
+`aef7015`). The commits hold only command, tests and docs; the vendored spec, its
+regenerated client and the `local-candidate` SOURCE.md stay uncommitted until the
+Data Plane publishes, then are pinned through the usual public-source process.

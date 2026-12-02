@@ -107,6 +107,30 @@ original bytes by default. Use `--pretty` for readable redirected output or
 The same flags apply to `octl rollout logs`; an explicit rollout `--out` keeps
 its existing raw-output behavior. Encrypted log responses are never formatted.
 
+## Environment hand-over to a Native Runner
+
+A Native Runner (agent) cannot deploy an environment that a job Runner deployed.
+`octl environments hand-over-runner` moves one environment to one Native Runner
+on the same state configuration. It cannot be undone: there is no hand-back, and
+the environment stays bound to the agent's current registration and state
+configuration.
+
+Before handing over, confirm with the agent's own access that the environment's
+state is there and current, because empty state goes unnoticed. Point the Runner
+rules at the agent, then repeat a dry run until it passes. It records nothing,
+and a refusal lists the Data Plane's blockers and Core's first failed
+precondition:
+
+```bash
+octl environments hand-over-runner my-project my-env --runner my-agent --reason "move to the agent" --dry-run
+octl environments hand-over-runner my-project my-env --runner my-agent --reason "move to the agent"
+```
+
+The real run asks for confirmation unless `--no-prompt` is given. If its outcome
+is unknown, the environment may be fenced; repeat the same command to finish or
+clear the hand-over. The command's `--help` lists what to check and the
+permissions it needs. It requires a Data Plane that serves the hand-over route.
+
 ## Install
 
 Install directly into your Go bin (your `$PATH` should include `$GOPATH/bin`):

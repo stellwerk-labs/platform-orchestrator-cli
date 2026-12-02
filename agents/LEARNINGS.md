@@ -57,3 +57,15 @@ Put availability guidance at feature entry points and keep operational limits ex
 Customer guidance must avoid internal experiment history and private environment details.
 For generated documentation, preserve notices in the source templates while retaining
 dynamic schemas, examples and imports.
+
+## 2026-12-02: Environment hand-over command
+
+Regenerate the DP client with `go generate ./clients/platform-orchestrator-dp`;
+command tests also need `make generate` for the ignored CP and IAM mocks. With a
+`local-candidate` SOURCE.md, `TestDataPlaneContractMatchesRecordedSource` and
+`make check-api-specs` fail until `DP_SPEC_PATH` names the candidate spec; that is
+the intended fail-closed gate, not a bug.
+A mutation that drops the only use of a variable fails compilation and proves
+nothing about the test. Mutate to a compiling wrong value, e.g. `attest && false`.
+The CLI's retrying transport repeats POSTs only on 429 or Retry-After, so a
+hand-over is never repeated behind the operator's back; the CLI must ask for it.
