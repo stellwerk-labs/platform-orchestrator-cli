@@ -578,23 +578,26 @@ func TestApplyLeavesARunningPluginAlone(t *testing.T) {
 	refusal := "installation " + id + " of " + samplePlugin + " is active, but release sample-plugin does not run sample-plugin 1.2.3-rc.1 with the plan's values: " +
 		"changing the chart or the values of a running plugin is an upgrade or a configuration change, which is done with Helm as the operations guide describes, not with apply"
 
-	for name, deploy := range map[string]func(){
-		"another chart version": func() { s.helmDeployed("1.2.2", false) },
-		"its migration phase":   func() { s.helmDeployed(sampleChartVersion, true) },
-		"values the plan changed": func() {
+	for _, test := range []struct {
+		name   string
+		deploy func()
+	}{
+		{name: "another chart version", deploy: func() { s.helmDeployed("1.2.2", false) }},
+		{name: "its migration phase", deploy: func() { s.helmDeployed(sampleChartVersion, true) }},
+		{name: "values the plan changed", deploy: func() {
 			s.helmDeployed(sampleChartVersion, false)
 			s.editPlan(func(plan map[string]any) {
 				plan["siteValues"].(map[string]any)["runtime"].(map[string]any)["replicaCount"] = 3
 			})
-		},
+		}},
 	} {
-		deploy()
+		test.deploy()
 		s.cluster.calls()
 		s.fixture.clearRequests()
 		_, _, err := s.apply()
-		require.EqualError(t, err, refusal, name)
-		require.Empty(t, s.fixture.writes(), name)
-		require.NotContains(t, strings.Join(s.cluster.calls(), "\n"), " upgrade ", "%s: Helm does not touch the running plugin", name)
+		require.EqualError(t, err, refusal, test.name)
+		require.Empty(t, s.fixture.writes(), test.name)
+		require.NotContains(t, strings.Join(s.cluster.calls(), "\n"), " upgrade ", "%s: Helm does not touch the running plugin", test.name)
 	}
 }
 

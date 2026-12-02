@@ -26,11 +26,12 @@ const (
 	pluginApplyCreateCheckerFlag = "create-admission-checker"
 	pluginApplyCheckerTokenFlag  = "checker-token-out"
 
-	// How long the two Helm phases may take, as the plugin charts document.
+	// How long the migration Job and the rollout may take, as the plugin
+	// charts document.
 	pluginMigrationTimeout = 15 * time.Minute
 	pluginRolloutTimeout   = 10 * time.Minute
-	// How long a Helm phase may take: Helm waits for the chart's hooks, by
-	// default up to five minutes.
+	// How long one 'helm upgrade' may take: Helm waits for the chart's
+	// hooks, by default up to five minutes.
 	pluginHelmPhaseTimeout = 10 * time.Minute
 	// How often the migration Job is read while it runs.
 	pluginMigrationPoll = 5 * time.Second
@@ -199,7 +200,7 @@ func newPluginApply(cmd *cobra.Command, planFile string) (*pluginApply, error) {
 // migration phase again, which can stop the running plugin. An upgrade or a
 // configuration change is done with Helm, as the operations guide says.
 func (a *pluginApply) leaveRunningPlugin() error {
-	values, err := withValue(a.plan.SiteValues, a.installation.InstallationId.String(), pluginChartRuntimeAlias, "installationId")
+	values, err := a.releaseValues()
 	if err != nil {
 		return err
 	}
@@ -425,8 +426,14 @@ func (a *pluginApply) createAdmissionChecker(item cp.PluginInstallation) (uuid.U
 	return created.Id, nil
 }
 
+// releaseValues are the plan's site values with the installation UUID:
+// what the release holds after apply.
+func (a *pluginApply) releaseValues() (map[string]any, error) {
+	return withValue(a.plan.SiteValues, a.installation.InstallationId.String(), pluginChartRuntimeAlias, "installationId")
+}
+
 func (a *pluginApply) writeSiteValues() (string, error) {
-	values, err := withValue(a.plan.SiteValues, a.installation.InstallationId.String(), pluginChartRuntimeAlias, "installationId")
+	values, err := a.releaseValues()
 	if err != nil {
 		return "", err
 	}
