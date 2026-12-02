@@ -132,3 +132,62 @@ The bar: the operator runs apply with cluster-admin rights on production and rev
 - Not changed, as agreed: child processes inherit octl's environment, `PO_IAM_API_URL`, the orphaned checker principal after a lost IAM answer (documented in the help of apply). One exception: `HELM_KUBE*` is dropped for every tool call, since helm would let it override the plan's kube context and so the verified cluster.
 - After a second review: the migration Job is deleted only when Helm's annotations name the plan's release and namespace and the Job completed or failed (foreground cascade); a running or foreign Job refuses the run, and the release check refuses a release in a pending state or being uninstalled.
 - Declined from that review, with reasons: refusing an installed (not active) installation whose release runs other values (it serves nothing, and rerunning the phases is how apply continues after a failure); `O_EXCL` for `--values-out` (every rerun rewrites the site values); an ambiguity refusal for two installations of one plugin (Core allows one). Open, needs a decision: "the release runs the plan's chart" is judged by chart name and version, since Helm records no chart digest; a rebuilt archive of the same name and version counts as deployed.
+## 2026-12-02: Environment hand-over command
+
+`octl environments hand-over-runner <project-id> <environment-id>` calls the Data
+Plane's `handOverEnvironmentRunner`. Actions on an object type live in a plural
+noun group (`octl deployments cancel-queued`, `octl plugin-manager disable`) while
+reads stay under `octl get`, so the command opens an `environments` group. Its name
+mirrors the route, which the Data Plane operator doc uses. Rejected: a top-level
+verb like `rollback` (deployment workflows), `octl deployments` (wrong noun) and
+`octl update environment` (Core fields).
+
+Flags follow existing names: positional project and environment with `--org`,
+`--runner` (as in runner-rule filters), required `--reason`, `--dry-run`,
+`--no-prompt` and the group's `-o json|yaml`. `--attest-legacy-writers-stopped`
+spells out the API field because it is an attestation. A real run confirms like
+`delete environment`: an irreversibility warning, then the operator types
+`<project>/<env>`. A dry run never prompts. No bulk mode.
+
+Every 5xx or transport error of a real run reports an unknown outcome, not only
+503: the Data Plane answers 500 when Core committed but its own record failed, and a
+dropped connection after sending is equally unknown. Repeating the same command
+finishes or clears the hand-over. A dry run records nothing, so its failure says so
+instead of warning about a fence. A refusal lists every blocker the answer
+carries (the Data Plane's, then Core's first failed precondition) with deployment
+IDs and exits 1; a passing dry run exits 0, so scripts can gate on it.
+
+The Data Plane contract with this route is unpublished (local DP commit
+`aef7015`). The commits hold only command, tests and docs; the vendored spec, its
+regenerated client and the `local-candidate` SOURCE.md stay uncommitted until the
+Data Plane publishes, then are pinned through the usual public-source process.
+
+## 2026-12-02: Hand-over API polish in the CLI
+
+The Data Plane contract moved to local commit `d47063d`, which distinguishes what
+the CLI could only guess before. The CLI keys every next step on codes, never on
+message text:
+
+- 503 `deployment_admission_unavailable`: nothing was recorded, run the command
+  again later. 503 `handoff_outcome_unknown`, also from a dry run over a prepared
+  hand-over: the environment is fenced, run the command without `--dry-run` to
+  finish or clear it. A transport error or another 5xx on a real run stays
+  "unknown" and points to the read; on a dry run it says nothing was recorded.
+- Blocker `runner_stop_unproven` adds a line naming
+  `--attest-legacy-writers-stopped`; `outcome_unreconciled` names
+  `octl deployments acknowledge-outcome <deployment-id>` when the blocker carries
+  a deployment ID. The observation fence carries none and the CLI has no command
+  for it, so it keeps the Data Plane's message alone.
+- Summaries show `state`. A dry run answering a prepared record says the
+  hand-over is already prepared and the environment fenced (yellow, exit 0, as
+  Core would commit it now). When the record's reason differs from the trimmed
+  `--reason` (the Data Plane trims it), the CLI says the recorded reason applies.
+
+The read is `octl get environment-hand-over <project-id> <environment-id>`: reads
+live under `get`, whose nouns name object types (`environment`,
+`deployment-queue-item`, `runner-rule`), and the record is the environment's
+hand-over (`EnvironmentHandoff`); `hand-over-runner` names the action. Its 404
+fails like every other `get`, with exit 1, and the CLI appends the server message
+because the Data Plane answers `HTTP-404` both for no hand-over and for a missing
+environment. The table shows id, state, both Runners, anchor, creation, actor
+(who fenced the environment) and reason; the Core epoch stays in `-o yaml`.

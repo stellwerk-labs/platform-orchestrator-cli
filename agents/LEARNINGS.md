@@ -79,3 +79,25 @@ Validation that refuses a field is only useful before anything reads that field:
 Helm's archive loader drops the first path element and cleans the rest; reading a chart archive any other way reads other files than Helm deploys.
 Checking the cluster through kubectl does not pin helm: HELM_KUBEAPISERVER and the other HELM_KUBE* variables override helm's kube context.
 A resource name is no proof of ownership: before deleting what a chart created, check Helm's meta.helm.sh/release-name and release-namespace annotations, and leave anything running alone.
+## 2026-12-02: Environment hand-over command
+
+Regenerate the DP client with `go generate ./clients/platform-orchestrator-dp`;
+command tests also need `make generate` for the ignored CP and IAM mocks. With a
+`local-candidate` SOURCE.md, `TestDataPlaneContractMatchesRecordedSource` and
+`make check-api-specs` fail until `DP_SPEC_PATH` names the candidate spec; that is
+the intended fail-closed gate, not a bug.
+A mutation that drops the only use of a variable fails compilation and proves
+nothing about the test. Mutate to a compiling wrong value, e.g. `attest && false`.
+The CLI's retrying transport repeats a POST without Idempotency-Key only after a
+DNS error (never sent) or on 429 or any Retry-After answer, 503 included. A
+repeated hand-over is safe: the Data Plane converges on Core's answer. Every other
+unknown outcome is repeated by the operator, so the CLI must ask for it.
+
+## 2026-12-02: Hand-over API polish
+
+Take a candidate spec from a moving worktree with
+`git show <commit>:openapi/spec.yaml` into a private temporary file and point
+`DP_SPEC_PATH` at that copy: the working file may already differ from the pinned
+commit. The `get` table printer fails on
+a type without a `tableColumns` entry, so every new `get` needs one; a default
+table output test catches a missing entry.

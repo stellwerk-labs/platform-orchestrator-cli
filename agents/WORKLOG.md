@@ -145,3 +145,35 @@ Four commits: a test-only refactor (sample charts built from replaced files), `r
 ## 2026-12-02: plan and apply after the independent review
 
 Fixed what the independent review of `33f6cbb..39444cf` found, in separate commits: a structural one (registration-manifest names, Helm context flag first, split check lists), then cluster identity, foreign releases and unskippable checks, pinned chart archives with a verified copy for Helm and a Helm-like archive reader, strict parsing and validation, migration Job recovery, workload binding match, leaving a running plugin alone, key fingerprints, bounded tool calls, `--plan-out` mode, the two missing tests and the help texts. A second fresh review led to two more fixes, deleting only a finished migration Job of the release and keeping helm off HELM_KUBE*, and one cleanup commit. Every new test was proven by a compiling mutation of the production code. gofmt, the pinned golangci-lint 2.11.4 with Go 1.26.11, `make generate` (no drift beyond the contract), `go mod tidy`, the full suite with `CP_SPEC_PATH`, `check-api-specs` and the released Rollouts archive passed. See DECISIONS.md and LEARNINGS.md.
+## 2026-12-02: Environment hand-over command
+
+Added `octl environments hand-over-runner` for the Data Plane's irreversible
+Environment hand-over from a job Runner to one Native Runner, with help text on
+the empty-state and registration-binding checks, the README section and seven
+HTTP fixture tests against the real generated client. Placement, flags, prompt and
+unknown-outcome handling are in DECISIONS.md; generator and mutation notes are in
+LEARNINGS.md. Every test was proven to fail on a compiling production mutation
+(13 mutations). A fresh clean-code review found no must-fix; its corrections to
+the blocker wording, the 500 case and test helpers were applied, and the shared
+printer pre-run and test context copies are left for a structural follow-up.
+
+Built against the unpublished DP contract (local commit `aef7015`), vendored and
+regenerated locally but not committed. Validation with Go 1.26.11, `GOWORK=off`,
+`GOENV=off`: `make generate` deterministic; `internal/command` and root tests
+passed with `DP_SPEC_PATH` set (541 tests, 2 existing skips); pinned
+golangci-lint v2.11.4 reported 0 issues; `make check-api-specs` passed with
+`DP_SPEC_PATH`. No push, no PR, no remote operation: the repository is public.
+
+## 2026-12-02: Hand-over API polish
+
+Adapted `octl environments hand-over-runner` to the polished Data Plane contract
+(local commit `d47063d`, spec taken with `git show`) and added
+`octl get environment-hand-over` with a table definition. Decisions are in
+DECISIONS.md. Ten HTTP fixture tests cover one behaviour each; 23 compiling
+mutations each failed a test by assertion. A fresh clean-code review's must-fix
+(the read's 404 wording) and should-fixes were applied. Validation with Go
+1.26.11: `make generate` deterministic; `internal/command`, `internal/printer`
+and root tests passed with `DP_SPEC_PATH` (605 tests, 3 existing skips); pinned
+golangci-lint v2.11.4 reported 0 issues; tidy and gofmt clean;
+`make check-api-specs` passed with `DP_SPEC_PATH`. The refreshed contract wiring
+stays uncommitted. No push, no PR, no remote operation.
