@@ -16,6 +16,10 @@ import (
 const (
 	handOverRunnerFlag = "runner"
 	handOverAttestFlag = "attest-legacy-writers-stopped"
+
+	errorCodeDeploymentAdmissionUnavailable = "deployment_admission_unavailable"
+	errorCodeHandoffOutcomeUnknown          = "handoff_outcome_unknown"
+	errorCodeRunnerStopUnproven             = "runner_stop_unproven"
 )
 
 // EnvironmentsCmd groups actions on Environments. Reading and changing their
@@ -62,16 +66,20 @@ Check first:
      last successful deployment. 'octl get environment <project-id> <environment-id> -o yaml' shows the uuid.
   2. Point the Runner rules at the target: they must select exactly it.
   3. Run the command with --dry-run and repeat it until it passes. Nothing is recorded; a refusal lists the Data
-     Plane's blockers and Core's first failed precondition.
+     Plane's blockers but only Core's first failed precondition, so clearing one can reveal the next.
 
-Handing over needs runner_write on the organization and a user: organization tokens are refused. Earlier deployments
-without Runner stop proof block the hand-over; once such a deployment is terminal and its dispatch window has closed,
---attest-legacy-writers-stopped attests that it stopped. Attesting also needs deployment.outcome.acknowledge on the
-environment, and the hand-over records which deployments were attested.
+Handing over needs runner_write on the organization and a user: organization tokens are refused.
+runner_stop_unproven, an earlier deployment without Runner stop proof, is covered by --attest-legacy-writers-stopped
+once that deployment has finished and its dispatch window has closed. Attesting also needs
+deployment.outcome.acknowledge on the environment, and the hand-over records which deployments were attested.
+outcome_unreconciled on a deployment, an unknown outcome that fences the environment, needs
+'octl deployments acknowledge-outcome'.
 
-A real run asks for confirmation unless --no-prompt is given; a dry run never does. If the outcome is unknown, the
-hand-over may be prepared and the environment fenced: new deployments are refused or wait in its queue. Repeating the
-same command, by anyone allowed to hand over, finishes it or, if Core refuses, clears it.
+A real run asks for confirmation unless --no-prompt is given; a dry run never does. A hand-over answered with
+handoff_outcome_unknown stays prepared and fences the environment: new deployments are refused or wait in its queue.
+'octl get environment-hand-over <project-id> <environment-id>' shows the hand-over and its state. Running the command
+again without --dry-run, by anyone allowed to hand over, finishes it or, if Core refuses, clears it. A repetition uses
+the recorded request, so its own --reason is ignored.
 
 Examples:
 
@@ -102,13 +110,13 @@ $ octl environments hand-over-runner my-project my-env --runner my-agent --reaso
 		})
 		switch {
 		case err != nil:
-			return handOverUnknownError(envId, dryRun, err.Error())
+			return handOverUnknownError(projectId, envId, dryRun, err.Error())
+		case r.JSON503 != nil && r.JSON503.Error == errorCodeDeploymentAdmissionUnavailable:
+			return errors.Errorf("Core could not be asked (%s): %s. Nothing was recorded; run the command again later", r.JSON503.Error, r.JSON503.Message)
+		case r.JSON503 != nil && r.JSON503.Error == errorCodeHandoffOutcomeUnknown:
+			return errors.Errorf("hand-over outcome unknown (%s): %s. The hand-over is prepared and environment '%s' is fenced: new deployments are refused or wait in its queue. Run the command without --%s to finish it, or to clear it if Core refuses", r.JSON503.Error, r.JSON503.Message, envId, deployCmdDryRunFlag)
 		case r.StatusCode() >= http.StatusInternalServerError:
-			cause := fmt.Sprintf("status %d: %s", r.StatusCode(), string(r.Body))
-			if r.JSON503 != nil {
-				cause = r.JSON503.Error + ": " + r.JSON503.Message
-			}
-			return handOverUnknownError(envId, dryRun, cause)
+			return handOverUnknownError(projectId, envId, dryRun, fmt.Sprintf("status %d: %s", r.StatusCode(), string(r.Body)))
 		case r.StatusCode() == http.StatusConflict && r.JSON409 != nil:
 			return handOverRefusalError(envId, *r.JSON409)
 		}
@@ -119,28 +127,64 @@ $ octl environments hand-over-runner my-project my-env --runner my-agent --reaso
 		if handoff == nil {
 			return errors.Errorf("unexpected status code %d when handing over environment: %s", r.StatusCode(), string(r.Body))
 		}
-		successMessageF("%s", handOverSummary(projectId, envId, *handoff))
+		reportHandOver(projectId, envId, *handoff)
+		if strings.TrimSpace(reason) != handoff.Reason {
+			changedMessageF("The hand-over keeps its recorded reason '%s'; this command's --%s was not recorded.", handoff.Reason, reasonFlag)
+		}
 		return MustPrinter(cmd.Context()).Write(cmd.OutOrStdout(), *handoff)
 	},
 }
 
-// handOverSummary says what an accepted hand-over means for the environment.
-func handOverSummary(projectId, envId string, h dp.EnvironmentHandoff) string {
+var GetEnvironmentHandOver = &cobra.Command{
+	Use:   "environment-hand-over <project-id> <environment-id>",
+	Args:  cobra.ExactArgs(2),
+	Short: "Get the hand-over of an environment to a Native Runner",
+	Long: `Get the hand-over of an environment to a Native Runner.
+
+With state prepared, the environment is fenced: new deployments are refused or wait in its queue until the hand-over
+to its Runner is run again without --dry-run with 'octl environments hand-over-runner', which finishes it or, if
+Core refuses, clears it. With state committed, the environment deploys only through that Runner. Fails when the
+environment does not exist or has no hand-over.`,
+	RunE: func(cmd *cobra.Command, args []string) error {
+		cmd.SilenceUsage = true
+		orgId, err := ShouldOrg(cmd.Context())
+		if err != nil {
+			return err
+		}
+		projectId, envId := args[0], args[1]
+		if r, err := MustDpClient(cmd.Context()).GetEnvironmentRunnerHandoffWithResponse(cmd.Context(), orgId, projectId, envId); err != nil {
+			return errors.Wrap(err, "failed to get environment hand-over")
+		} else if r.StatusCode() == http.StatusNotFound && r.JSON404 != nil {
+			return errors.Errorf("no hand-over found for environment '%s' in project '%s': %s", envId, projectId, r.JSON404.Message)
+		} else if r.StatusCode() != http.StatusOK || r.JSON200 == nil {
+			return errors.Errorf("unexpected status code %d when getting environment hand-over: %s", r.StatusCode(), string(r.Body))
+		} else {
+			return MustPrinter(cmd.Context()).Write(cmd.OutOrStdout(), *r.JSON200)
+		}
+	},
+}
+
+// reportHandOver says what an accepted hand-over means for the environment.
+func reportHandOver(projectId, envId string, h dp.EnvironmentHandoff) {
 	continues := "with no state deployment to continue from"
 	if h.AnchorDeploymentId != nil {
 		continues = "continuing from state deployment " + h.AnchorDeploymentId.String()
 	}
 	switch {
 	case h.Replayed:
-		return fmt.Sprintf("Environment '%s' in project '%s' was already handed over to Runner '%s'; nothing changed.", envId, projectId, h.RunnerId)
+		successMessageF("Environment '%s' in project '%s' was already handed over to Runner '%s' (state %s); nothing changed.", envId, projectId, h.RunnerId, ref.DerefOr(h.State, ""))
+	case h.DryRun && ref.DerefOr(h.State, "") == dp.EnvironmentHandoffStatePrepared:
+		changedMessageF("Dry run: a hand-over of environment '%s' in project '%s' to Runner '%s' is already prepared (state %s), and the environment is fenced: new deployments are refused or wait in its queue. Core would commit it now. Run the command without --%s to finish it, or to clear it if Core refuses.", envId, projectId, h.RunnerId, *h.State, deployCmdDryRunFlag)
 	case h.DryRun:
-		return fmt.Sprintf("Dry run passed: environment '%s' in project '%s' can be handed over from Runner '%s' to Runner '%s', %s. Nothing was recorded.", envId, projectId, h.FromRunnerId, h.RunnerId, continues)
+		successMessageF("Dry run passed: environment '%s' in project '%s' can be handed over from Runner '%s' to Runner '%s', %s. Nothing was recorded.", envId, projectId, h.FromRunnerId, h.RunnerId, continues)
+	default:
+		successMessageF("Environment '%s' in project '%s' handed over from Runner '%s' to Runner '%s' (state %s), %s. It deploys only through '%s' from now on.", envId, projectId, h.FromRunnerId, h.RunnerId, ref.DerefOr(h.State, ""), continues, h.RunnerId)
 	}
-	return fmt.Sprintf("Environment '%s' in project '%s' handed over from Runner '%s' to Runner '%s', %s. It deploys only through '%s' from now on.", envId, projectId, h.FromRunnerId, h.RunnerId, continues, h.RunnerId)
 }
 
-// handOverRefusalError lists every blocker of a refused hand-over: the Data
-// Plane's in check order, then Core's first failed precondition.
+// handOverRefusalError lists every blocker of a refused hand-over, the Data
+// Plane's in check order, then Core's first failed precondition, and names the
+// command that removes a blocker where the CLI has one.
 func handOverRefusalError(envId string, refusal dp.EnvironmentHandoffRefusal) error {
 	var message strings.Builder
 	fmt.Fprintf(&message, "hand-over of environment '%s' refused, nothing was recorded:", envId)
@@ -149,18 +193,24 @@ func handOverRefusalError(envId string, refusal dp.EnvironmentHandoffRefusal) er
 		if blocker.DeploymentId != nil {
 			fmt.Fprintf(&message, " (deployment %s)", *blocker.DeploymentId)
 		}
+		switch {
+		case blocker.Code == errorCodeRunnerStopUnproven:
+			fmt.Fprintf(&message, "\n    Once it has finished and its dispatch window has closed, attest it with --%s.", handOverAttestFlag)
+		case blocker.Code == errorCodeOutcomeUnreconciled && blocker.DeploymentId != nil:
+			fmt.Fprintf(&message, "\n    Acknowledge it with 'octl deployments acknowledge-outcome %s --%s <text>'.", *blocker.DeploymentId, reasonFlag)
+		}
 	}
 	return errors.New(message.String())
 }
 
-// handOverUnknownError explains a hand-over whose answer never arrived. A dry
-// run records nothing, but a real run may have prepared the hand-over, which
-// fences the environment until a repetition learns Core's answer.
-func handOverUnknownError(envId string, dryRun bool, cause string) error {
+// handOverUnknownError explains a hand-over whose answer never arrived or
+// carries no known code. A dry run records nothing, but a real run may have
+// prepared the hand-over, which fences the environment until it is repeated.
+func handOverUnknownError(projectId, envId string, dryRun bool, cause string) error {
 	if dryRun {
 		return errors.Errorf("the dry run could not finish (%s). A dry run records nothing; run it again later", cause)
 	}
-	return errors.Errorf("the outcome of the hand-over is unknown (%s). It may be prepared, and then environment '%s' is fenced: new deployments are refused or wait in its queue. Repeat the same command: it finishes the hand-over, or clears it if Core refuses", cause, envId)
+	return errors.Errorf("the outcome of the hand-over is unknown (%s). It may be prepared, and then environment '%s' is fenced: new deployments are refused or wait in its queue. 'octl get environment-hand-over %s %s' shows it; repeat the command to finish the hand-over, or to clear it if Core refuses", cause, envId, projectId, envId)
 }
 
 func init() {
@@ -174,4 +224,5 @@ func init() {
 	HandOverEnvironmentRunner.Flags().Bool(deployCmdNoPromptFlag, false, "Do not prompt for confirmation")
 	EnvironmentsCmd.AddCommand(HandOverEnvironmentRunner)
 	RootCmd.AddCommand(EnvironmentsCmd)
+	GetCmd.AddCommand(GetEnvironmentHandOver)
 }

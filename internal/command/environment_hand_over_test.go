@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/fatih/color"
 	"github.com/google/uuid"
@@ -32,9 +33,9 @@ const (
 )
 
 // handOverServer is a Data Plane fake for the hand-over route that speaks the
-// vendored contract to the real generated client. It answers every hand-over
-// with status and body, or drops the connection when status is 0, and records
-// the request bodies it received.
+// vendored contract to the real generated client. It answers every read or
+// hand-over with status and body, or drops the connection when status is 0,
+// and records the hand-over request bodies it received.
 type handOverServer struct {
 	t      *testing.T
 	mu     sync.Mutex
@@ -64,14 +65,16 @@ func newHandOverServer(t *testing.T, status int, body any) (*handOverServer, con
 func (f *handOverServer) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if r.Method != http.MethodPost || r.URL.Path != handOverTestPath {
+	if (r.Method != http.MethodPost && r.Method != http.MethodGet) || r.URL.Path != handOverTestPath {
 		f.t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
 		w.WriteHeader(http.StatusNotFound)
 		return
 	}
-	var body map[string]any
-	assert.NoError(f.t, json.NewDecoder(r.Body).Decode(&body))
-	f.bodies = append(f.bodies, body)
+	if r.Method == http.MethodPost {
+		var body map[string]any
+		assert.NoError(f.t, json.NewDecoder(r.Body).Decode(&body))
+		f.bodies = append(f.bodies, body)
+	}
 	if f.status == 0 {
 		conn, _, err := w.(http.Hijacker).Hijack()
 		if assert.NoError(f.t, err) {
@@ -98,11 +101,13 @@ func handOverArgs(extra ...string) []string {
 	return append([]string{orgFlag, handOverTestOrg, "environments", "hand-over-runner", testProjectId, testEnvId, "--runner", handOverTestRunner, reasonArg, handOverTestReason}, extra...)
 }
 
+// handOverTestRecord is a committed hand-over.
 func handOverTestRecord() dp.EnvironmentHandoff {
 	return dp.EnvironmentHandoff{
 		HandoffId: uuid.New(), EnvironmentUuid: uuid.New(), FromRunnerId: handOverTestFrom, RunnerId: handOverTestRunner,
 		AnchorDeploymentId: ref.Ref(uuid.MustParse(handOverTestAnchor)), AttestedDeploymentIds: []uuid.UUID{}, ActorId: uuid.New(),
-		Reason: handOverTestReason,
+		Reason: handOverTestReason, State: ref.Ref(dp.EnvironmentHandoffStateCommitted),
+		CreatedAt: ref.Ref(time.Date(2026, 12, 2, 8, 0, 0, 0, time.UTC)), CoreEpoch: ref.Ref(int64(7)),
 	}
 }
 
@@ -129,7 +134,9 @@ func TestHandOverRunnerReportsWhatTheAnswerMeans(t *testing.T) {
 	replayed := handOverTestRecord()
 	replayed.Replayed = true
 	dryRun := handOverTestRecord()
-	dryRun.DryRun, dryRun.AnchorDeploymentId = true, nil
+	dryRun.DryRun, dryRun.AnchorDeploymentId, dryRun.State, dryRun.CreatedAt, dryRun.CoreEpoch = true, nil, nil, nil, nil
+	prepared := handOverTestRecord()
+	prepared.DryRun, prepared.State, prepared.CoreEpoch = true, ref.Ref(dp.EnvironmentHandoffStatePrepared), nil
 	for name, tc := range map[string]struct {
 		status int
 		record dp.EnvironmentHandoff
@@ -137,11 +144,13 @@ func TestHandOverRunnerReportsWhatTheAnswerMeans(t *testing.T) {
 		want   string
 	}{
 		"committed": {status: http.StatusCreated, record: handOverTestRecord(), args: []string{noPromptFlag},
-			want: "Environment 'my-env' in project 'my-project' handed over from Runner 'job-runner' to Runner 'my-agent', continuing from state deployment " + handOverTestAnchor + ". It deploys only through 'my-agent' from now on."},
+			want: "Environment 'my-env' in project 'my-project' handed over from Runner 'job-runner' to Runner 'my-agent' (state committed), continuing from state deployment " + handOverTestAnchor + ". It deploys only through 'my-agent' from now on."},
 		"replayed": {status: http.StatusOK, record: replayed, args: []string{noPromptFlag},
-			want: "Environment 'my-env' in project 'my-project' was already handed over to Runner 'my-agent'; nothing changed."},
+			want: "Environment 'my-env' in project 'my-project' was already handed over to Runner 'my-agent' (state committed); nothing changed."},
 		"dry run": {status: http.StatusOK, record: dryRun, args: []string{dryRunFlag},
 			want: "Dry run passed: environment 'my-env' in project 'my-project' can be handed over from Runner 'job-runner' to Runner 'my-agent', with no state deployment to continue from. Nothing was recorded."},
+		"dry run over a prepared hand-over": {status: http.StatusOK, record: prepared, args: []string{dryRunFlag},
+			want: "Dry run: a hand-over of environment 'my-env' in project 'my-project' to Runner 'my-agent' is already prepared (state prepared), and the environment is fenced: new deployments are refused or wait in its queue. Core would commit it now. Run the command without --dry-run to finish it, or to clear it if Core refuses."},
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, ctx := newHandOverServer(t, tc.status, tc.record)
@@ -151,6 +160,27 @@ func TestHandOverRunnerReportsWhatTheAnswerMeans(t *testing.T) {
 			var printed dp.EnvironmentHandoff
 			require.NoError(t, json.Unmarshal([]byte(stdout), &printed))
 			require.Equal(t, tc.record.HandoffId, printed.HandoffId)
+		})
+	}
+}
+
+func TestHandOverRunnerSaysTheRecordedReasonApplies(t *testing.T) {
+	note := "The hand-over keeps its recorded reason 'move to the agent'; this command's --reason was not recorded."
+	for name, tc := range map[string]struct {
+		reason string
+		noted  bool
+	}{
+		"another reason":             {reason: "second attempt", noted: true},
+		"same reason after trimming": {reason: "  " + handOverTestReason + " "},
+	} {
+		t.Run(name, func(t *testing.T) {
+			replayed := handOverTestRecord()
+			replayed.Replayed = true
+			_, ctx := newHandOverServer(t, http.StatusOK, replayed)
+			args := []string{orgFlag, handOverTestOrg, "environments", "hand-over-runner", testProjectId, testEnvId, "--runner", handOverTestRunner, reasonArg, tc.reason, noPromptFlag}
+			_, stderr, err := executeAndResetCommand(ctx, RootCmd, args)
+			require.NoError(t, err)
+			require.Equal(t, tc.noted, strings.Contains(stderr, note), stderr)
 		})
 	}
 }
@@ -174,11 +204,14 @@ func TestHandOverRunnerRefusedConfirmationSendsNothing(t *testing.T) {
 	require.Empty(t, fixture.requests())
 }
 
-func TestHandOverRunnerListsEveryBlocker(t *testing.T) {
+func TestHandOverRunnerListsEveryBlockerWithItsRemedy(t *testing.T) {
+	deployment := ref.Ref(uuid.MustParse(handOverTestDeployment))
 	refusal := dp.EnvironmentHandoffRefusal{Error: "environment_busy", Message: "deployment '" + handOverTestAnchor + "' is still executing"}
 	refusal.Details.Blockers = []dp.EnvironmentHandoffBlocker{
 		{Code: "environment_busy", Message: refusal.Message},
-		{Code: "outcome_unreconciled", Message: "a prior state-writing Deployment has no Runner stop proof", DeploymentId: ref.Ref(uuid.MustParse(handOverTestDeployment))},
+		{Code: "runner_stop_unproven", Message: "a prior state-writing Deployment has no Runner stop proof", DeploymentId: deployment},
+		{Code: "outcome_unreconciled", Message: "failed plugin-dispatched Deployment may still have an active Runner", DeploymentId: deployment},
+		{Code: "outcome_unreconciled", Message: "Environment observation may still own its state lock"},
 		{Code: "state_configuration_differs", Message: "the Runners have different state configurations"},
 	}
 	_, ctx := newHandOverServer(t, http.StatusConflict, refusal)
@@ -186,29 +219,38 @@ func TestHandOverRunnerListsEveryBlocker(t *testing.T) {
 	_, _, err := executeAndResetCommand(ctx, RootCmd, handOverArgs(noPromptFlag))
 	require.EqualError(t, err, "hand-over of environment 'my-env' refused, nothing was recorded:\n"+
 		"  - environment_busy: deployment '"+handOverTestAnchor+"' is still executing\n"+
-		"  - outcome_unreconciled: a prior state-writing Deployment has no Runner stop proof (deployment "+handOverTestDeployment+")\n"+
+		"  - runner_stop_unproven: a prior state-writing Deployment has no Runner stop proof (deployment "+handOverTestDeployment+")\n"+
+		"    Once it has finished and its dispatch window has closed, attest it with --attest-legacy-writers-stopped.\n"+
+		"  - outcome_unreconciled: failed plugin-dispatched Deployment may still have an active Runner (deployment "+handOverTestDeployment+")\n"+
+		"    Acknowledge it with 'octl deployments acknowledge-outcome "+handOverTestDeployment+" --reason <text>'.\n"+
+		"  - outcome_unreconciled: Environment observation may still own its state lock\n"+
 		"  - state_configuration_differs: the Runners have different state configurations")
 }
 
-func TestHandOverRunnerExplainsAnUnknownOutcome(t *testing.T) {
-	unavailable := `{"error":"deployment_admission_unavailable","message":"Core did not confirm the hand-over"}`
-	fenced := "It may be prepared, and then environment 'my-env' is fenced: new deployments are refused or wait in its queue. Repeat the same command: it finishes the hand-over, or clears it if Core refuses"
+func TestHandOverRunnerExplainsFailedAnswers(t *testing.T) {
+	outcomeUnknownMessage := "the outcome of the hand-over to Runner 'my-agent' is unknown: it is prepared and the Environment is fenced; repeating the hand-over, not as a dry run, finishes or clears it"
+	outcomeUnknown := `{"error":"handoff_outcome_unknown","message":"` + outcomeUnknownMessage + `"}`
+	fenced := "hand-over outcome unknown (handoff_outcome_unknown): " + outcomeUnknownMessage + ". The hand-over is prepared and environment 'my-env' is fenced: new deployments are refused or wait in its queue. Run the command without --dry-run to finish it, or to clear it if Core refuses"
+	serverError := `{"error":"HTTP-500","message":"internal error"}`
+	unknown := "It may be prepared, and then environment 'my-env' is fenced: new deployments are refused or wait in its queue. 'octl get environment-hand-over my-project my-env' shows it; repeat the command to finish the hand-over, or to clear it if Core refuses"
 	for name, tc := range map[string]struct {
 		status int
+		body   string
 		args   []string
 		want   []string
 	}{
-		"unavailable": {status: http.StatusServiceUnavailable, args: []string{noPromptFlag},
-			want: []string{"the outcome of the hand-over is unknown (deployment_admission_unavailable: Core did not confirm the hand-over). " + fenced}},
-		"server error": {status: http.StatusInternalServerError, args: []string{noPromptFlag},
-			want: []string{"the outcome of the hand-over is unknown (status 500: " + unavailable + "). " + fenced}},
-		"connection dropped": {args: []string{noPromptFlag},
-			want: []string{"the outcome of the hand-over is unknown (", "EOF). " + fenced}},
-		"dry run": {status: http.StatusServiceUnavailable, args: []string{dryRunFlag},
-			want: []string{"the dry run could not finish (deployment_admission_unavailable: Core did not confirm the hand-over). A dry run records nothing; run it again later"}},
+		"outcome unknown":            {status: http.StatusServiceUnavailable, body: outcomeUnknown, args: []string{noPromptFlag}, want: []string{fenced}},
+		"outcome unknown in dry run": {status: http.StatusServiceUnavailable, body: outcomeUnknown, args: []string{dryRunFlag}, want: []string{fenced}},
+		"admission unavailable": {status: http.StatusServiceUnavailable, body: `{"error":"deployment_admission_unavailable","message":"Deployment admission is unavailable; retry after recovery"}`, args: []string{noPromptFlag},
+			want: []string{"Core could not be asked (deployment_admission_unavailable): Deployment admission is unavailable; retry after recovery. Nothing was recorded; run the command again later"}},
+		"server error": {status: http.StatusInternalServerError, body: serverError, args: []string{noPromptFlag},
+			want: []string{"the outcome of the hand-over is unknown (status 500: " + serverError + "). " + unknown}},
+		"connection dropped": {args: []string{noPromptFlag}, want: []string{"the outcome of the hand-over is unknown (", "EOF). " + unknown}},
+		"server error in dry run": {status: http.StatusInternalServerError, body: serverError, args: []string{dryRunFlag},
+			want: []string{"the dry run could not finish (status 500: " + serverError + "). A dry run records nothing; run it again later"}},
 	} {
 		t.Run(name, func(t *testing.T) {
-			_, ctx := newHandOverServer(t, tc.status, unavailable)
+			_, ctx := newHandOverServer(t, tc.status, tc.body)
 			_, _, err := executeAndResetCommand(ctx, RootCmd, handOverArgs(tc.args...))
 			for _, want := range tc.want {
 				require.ErrorContains(t, err, want)
@@ -224,4 +266,23 @@ func TestHandOverRunnerAttestationSetsTheField(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, fixture.requests(), 1)
 	require.Equal(t, true, fixture.requests()[0]["attest_legacy_writers_stopped"])
+}
+
+func TestGetEnvironmentHandOverPrintsTheRecord(t *testing.T) {
+	record := handOverTestRecord()
+	record.State, record.CoreEpoch = ref.Ref(dp.EnvironmentHandoffStatePrepared), nil
+	_, ctx := newHandOverServer(t, http.StatusOK, record)
+
+	stdout, _, err := executeAndResetCommand(ctx, RootCmd, []string{orgFlag, handOverTestOrg, testGetCmd, "environment-hand-over", testProjectId, testEnvId})
+	require.NoError(t, err)
+	lines := strings.Split(strings.TrimSpace(stdout), "\n")
+	require.Len(t, lines, 2)
+	require.Equal(t, []string{record.HandoffId.String(), "prepared", handOverTestFrom, handOverTestRunner, handOverTestAnchor}, strings.Fields(lines[1])[:5])
+}
+
+func TestGetEnvironmentHandOverSaysWhenThereIsNone(t *testing.T) {
+	_, ctx := newHandOverServer(t, http.StatusNotFound, `{"error":"HTTP-404","message":"the Environment has no hand-over"}`)
+
+	_, _, err := executeAndResetCommand(ctx, RootCmd, []string{orgFlag, handOverTestOrg, testGetCmd, "environment-hand-over", testProjectId, testEnvId})
+	require.EqualError(t, err, "no hand-over found for environment 'my-env' in project 'my-project': the Environment has no hand-over")
 }

@@ -117,19 +117,26 @@ configuration.
 
 Before handing over, confirm with the agent's own access that the environment's
 state is there and current, because empty state goes unnoticed. Point the Runner
-rules at the agent, then repeat a dry run until it passes. It records nothing,
-and a refusal lists the Data Plane's blockers and Core's first failed
-precondition:
+rules at the agent, then repeat a dry run until it passes. It records nothing.
+A refusal lists the Data Plane's blockers and Core's first failed precondition.
+The CLI adds the remedy for `runner_stop_unproven`
+(`--attest-legacy-writers-stopped`) and for a deployment's `outcome_unreconciled`
+(`octl deployments acknowledge-outcome`):
 
 ```bash
 octl environments hand-over-runner my-project my-env --runner my-agent --reason "move to the agent" --dry-run
 octl environments hand-over-runner my-project my-env --runner my-agent --reason "move to the agent"
+octl get environment-hand-over my-project my-env
 ```
 
-The real run asks for confirmation unless `--no-prompt` is given. If its outcome
-is unknown, the environment may be fenced; repeat the same command to finish or
-clear the hand-over. The command's `--help` lists what to check and the
-permissions it needs. It requires a Data Plane that serves the hand-over route.
+The real run asks for confirmation unless `--no-prompt` is given. A hand-over
+answered with `handoff_outcome_unknown` stays `prepared` and fences the
+environment: new deployments are refused or wait in its queue.
+`octl get environment-hand-over` shows the record and its `state`, `prepared` or
+`committed`. Running the hand-over again without `--dry-run` finishes it, or
+clears it if Core refuses; a repetition keeps the recorded reason. The command's
+`--help` lists what to check and the permissions it needs. Both commands require
+a Data Plane that serves the hand-over route.
 
 ## Install
 

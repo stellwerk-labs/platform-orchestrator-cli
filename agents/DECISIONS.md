@@ -119,3 +119,33 @@ The Data Plane contract with this route is unpublished (local DP commit
 `aef7015`). The commits hold only command, tests and docs; the vendored spec, its
 regenerated client and the `local-candidate` SOURCE.md stay uncommitted until the
 Data Plane publishes, then are pinned through the usual public-source process.
+
+## 2026-12-02: Hand-over API polish in the CLI
+
+The Data Plane contract moved to local commit `d47063d`, which distinguishes what
+the CLI could only guess before. The CLI keys every next step on codes, never on
+message text:
+
+- 503 `deployment_admission_unavailable`: nothing was recorded, run the command
+  again later. 503 `handoff_outcome_unknown`, also from a dry run over a prepared
+  hand-over: the environment is fenced, run the command without `--dry-run` to
+  finish or clear it. A transport error or another 5xx on a real run stays
+  "unknown" and points to the read; on a dry run it says nothing was recorded.
+- Blocker `runner_stop_unproven` adds a line naming
+  `--attest-legacy-writers-stopped`; `outcome_unreconciled` names
+  `octl deployments acknowledge-outcome <deployment-id>` when the blocker carries
+  a deployment ID. The observation fence carries none and the CLI has no command
+  for it, so it keeps the Data Plane's message alone.
+- Summaries show `state`. A dry run answering a prepared record says the
+  hand-over is already prepared and the environment fenced (yellow, exit 0, as
+  Core would commit it now). When the record's reason differs from the trimmed
+  `--reason` (the Data Plane trims it), the CLI says the recorded reason applies.
+
+The read is `octl get environment-hand-over <project-id> <environment-id>`: reads
+live under `get`, whose nouns name object types (`environment`,
+`deployment-queue-item`, `runner-rule`), and the record is the environment's
+hand-over (`EnvironmentHandoff`); `hand-over-runner` names the action. Its 404
+fails like every other `get`, with exit 1, and the CLI appends the server message
+because the Data Plane answers `HTTP-404` both for no hand-over and for a missing
+environment. The table shows id, state, both Runners, anchor, creation, actor
+(who fenced the environment) and reason; the Core epoch stays in `-o yaml`.

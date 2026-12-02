@@ -30,6 +30,7 @@ const (
 	tableTypeDeploymentQueueItem    = "DeploymentQueueItem"
 	tableTypeDeploymentSummary      = "DeploymentSummary"
 	tableTypeEnvironment            = "Environment"
+	tableTypeEnvironmentHandoff     = "EnvironmentHandoff"
 	tableTypeEnvironmentTypeSummary = "EnvironmentTypeSummary"
 	tableTypeMetadataKey            = "MetadataKey"
 	tableTypePluginAuditEvent       = "PluginAuditEvent"
@@ -136,6 +137,7 @@ var tableColumns = map[string][]string{
 	tableTypeDeploymentSummary:      {tableFieldId, tableFieldProjectId, tableFieldEnvId, tableFieldStatus, tableFieldMode, tableFieldPlanOnly, tableFieldCreatedAt, tableFieldCompletedAt},
 	tableTypeEnvironmentTypeSummary: {tableFieldId, tableFieldDisplayName, tableFieldCreatedAt},
 	tableTypeEnvironment:            {tableFieldId, tableFieldDisplayName, tableFieldEnvTypeId, tableFieldCreatedAt},
+	tableTypeEnvironmentHandoff:     {"HandoffId", tableFieldState, "FromRunnerId", tableFieldRunnerId, "AnchorDeploymentId", tableFieldCreatedAt, "ActorId", tableFieldReason},
 	tableTypeMetadataKey:            {tableFieldName, tableFieldDescription, tableFieldSchema, tableFieldCreatedAt},
 	tableTypePluginAuditEvent:       {tableFieldId, "Revision", "OccurredAt", tableFieldActor, "Action", "InstallationId", tableFieldOrgId, tableFieldReason},
 	tableTypePluginInstallation:     {"InstallationId", "PluginId", tableFieldState, "Availability", "OrganizationMode", "PackageSha256", "TargetPackageSha256", tableFieldUpdatedAt},

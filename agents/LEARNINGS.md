@@ -71,3 +71,12 @@ The CLI's retrying transport repeats a POST without Idempotency-Key only after a
 DNS error (never sent) or on 429 or any Retry-After answer, 503 included. A
 repeated hand-over is safe: the Data Plane converges on Core's answer. Every other
 unknown outcome is repeated by the operator, so the CLI must ask for it.
+
+## 2026-12-02: Hand-over API polish
+
+Take a candidate spec from a moving worktree with
+`git show <commit>:openapi/spec.yaml` into a private temporary file and point
+`DP_SPEC_PATH` at that copy: the working file may already differ from the pinned
+commit. The `get` table printer fails on
+a type without a `tableColumns` entry, so every new `get` needs one; a default
+table output test catches a missing entry.

@@ -152,3 +152,17 @@ regenerated locally but not committed. Validation with Go 1.26.11, `GOWORK=off`,
 passed with `DP_SPEC_PATH` set (541 tests, 2 existing skips); pinned
 golangci-lint v2.11.4 reported 0 issues; `make check-api-specs` passed with
 `DP_SPEC_PATH`. No push, no PR, no remote operation: the repository is public.
+
+## 2026-12-02: Hand-over API polish
+
+Adapted `octl environments hand-over-runner` to the polished Data Plane contract
+(local commit `d47063d`, spec taken with `git show`) and added
+`octl get environment-hand-over` with a table definition. Decisions are in
+DECISIONS.md. Ten HTTP fixture tests cover one behaviour each; 23 compiling
+mutations each failed a test by assertion. A fresh clean-code review's must-fix
+(the read's 404 wording) and should-fixes were applied. Validation with Go
+1.26.11: `make generate` deterministic; `internal/command`, `internal/printer`
+and root tests passed with `DP_SPEC_PATH` (605 tests, 3 existing skips); pinned
+golangci-lint v2.11.4 reported 0 issues; tidy and gofmt clean;
+`make check-api-specs` passed with `DP_SPEC_PATH`. The refreshed contract wiring
+stays uncommitted. No push, no PR, no remote operation.
