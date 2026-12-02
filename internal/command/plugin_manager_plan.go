@@ -502,6 +502,11 @@ func writeInstallPlan(cmd *cobra.Command, plan installPlan) error {
 	if err != nil {
 		return errors.Wrap(err, "failed to write the plan")
 	}
+	// The mode of a file that already exists is kept by the open.
+	if err := file.Chmod(0o600); err != nil {
+		_ = file.Close()
+		return errors.Wrap(err, "failed to write the plan")
+	}
 	if err := MustPrinter(cmd.Context()).Write(file, plan); err != nil {
 		_ = file.Close()
 		return errors.Wrap(err, "failed to write the plan")

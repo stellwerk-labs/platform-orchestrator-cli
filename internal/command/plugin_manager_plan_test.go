@@ -349,7 +349,9 @@ func TestPlanDescribesTheInstallationFromTheChartAndTheCluster(t *testing.T) {
 	cluster := newStubCluster(t)
 	checker := pmOtherInstallation(fixture)
 	chart := archiveSampleChart(t, nil)
-	file := filepath.Join(t.TempDir(), "plan.yaml")
+	// An earlier plan file, readable by everyone.
+	file := writeTestFile(t, "plan.yaml", "an earlier plan")
+	require.NoError(t, os.Chmod(file, 0o644)) //nolint:gosec // G302: the test needs a file others can read
 
 	stdout, stderr, err := pmRun(ctx, pmTestCmd, pmPlanCmd, chart, "--"+pluginPlanUIHostFlag, stubUIHost, "--"+pluginPlanPluginCAIssuerFlag, stubPluginCA, "--"+pluginPlanOutFlag, file)
 	require.NoError(t, err)
