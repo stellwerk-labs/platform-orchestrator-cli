@@ -136,9 +136,13 @@ func pluginManagerCheck(unreadable error) planCheck {
 // chartCheck holds the chart against the plan: a local chart can change
 // after the plan was written.
 func chartCheck(plan installPlan, chart pluginChart) planCheck {
-	planned := planPlugin{ID: chart.pluginID, Version: chart.pluginVersion, ManifestSHA256: chart.manifestSHA256}
-	if plan.Chart.Name != chart.name || plan.Chart.Version != chart.version || plan.Plugin != planned {
-		return planCheck{Name: checkChart, Detail: fmt.Sprintf("%s is now %s %s with package %s, not what the plan was written for; plan again", plan.Chart.Reference, chart.name, chart.version, chart.manifestSHA256)}
+	if plan.Chart.Name != chart.name || plan.Chart.Version != chart.version || plan.Plugin != chart.plannedPlugin() {
+		pluginManifest := "no plugin manifest"
+		if chart.pluginManifest != nil {
+			pluginManifest = "its plugin manifest"
+		}
+		return planCheck{Name: checkChart, Detail: fmt.Sprintf("%s is now %s %s with package %s and %s, not what the plan was written for; plan again",
+			plan.Chart.Reference, chart.name, chart.version, chart.manifestSHA256, pluginManifest)}
 	}
 	return planCheck{Name: checkChart, OK: true, Detail: fmt.Sprintf("%s %s follows the plugin chart contract", chart.name, chart.version)}
 }

@@ -2,7 +2,10 @@ package command
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -195,6 +198,7 @@ func TestApplyInstallsThePlanStepByStep(t *testing.T) {
 		require.Equal(t, pmApplyReason, write.body["reason"])
 	}
 	require.JSONEq(t, sampleChartFiles[pluginChartManifestFile], string(s.fixture.packages[0].Manifest))
+	require.NotContains(t, s.fixture.writes()[0].body, "plugin_manifest", "a chart without a plugin manifest registers the package as before")
 
 	require.Equal(t, cp.PluginInstallationStateActive, item.State)
 	require.Equal(t, sampleBackend, item.BackendUrl)
@@ -288,8 +292,61 @@ func TestApplyRefusesAChartThatChangedSinceThePlan(t *testing.T) {
 
 	_, stderr, err := s.apply()
 	require.ErrorContains(t, err, "fix the failed checks (chart)")
-	require.Contains(t, stderr, "Check chart failed: "+s.chart+" is now sample-plugin 1.2.3-rc.1 with package "+samplePackage+", not what the plan was written for; plan again\n")
+	require.Contains(t, stderr, "Check chart failed: "+s.chart+" is now sample-plugin 1.2.3-rc.1 with package "+samplePackage+" and no plugin manifest, not what the plan was written for; plan again\n")
 	require.Empty(t, s.fixture.writes())
+}
+
+func TestApplyRefusesAPluginManifestThePlanDoesNotRecord(t *testing.T) {
+	// The chart was planned without the plugin manifest its values pin; the
+	// archive at the planned path ships it now.
+	planned := withPluginManifest(samplePluginManifest)
+	planned[pluginChartPluginManifestFile] = ""
+	s := planSampleChart(t, false, planned)
+	require.NoError(t, os.Rename(archiveSampleChart(t, withPluginManifest(samplePluginManifest)), s.chart))
+
+	_, stderr, err := s.apply()
+	require.ErrorContains(t, err, "fix the failed checks (chart)")
+	require.Contains(t, stderr, fmt.Sprintf("Check chart failed: %s is now sample-plugin 1.2.3-rc.1 with package %x and its plugin manifest, not what the plan was written for; plan again\n",
+		s.chart, sha256.Sum256([]byte(samplePluginManifest))))
+	require.Empty(t, s.fixture.writes())
+}
+
+func TestApplyRegistersThePluginManifestThePlanNames(t *testing.T) {
+	s := planSampleChart(t, false, withPluginManifest(samplePluginManifest))
+
+	_, _, err := s.apply()
+	require.NoError(t, err)
+	push := s.fixture.writes()[0]
+	require.Equal(t, pmPostPackages, push.String())
+	encoded, _ := push.body["plugin_manifest"].(string)
+	sent, err := base64.StdEncoding.DecodeString(encoded)
+	require.NoError(t, err)
+	//nolint:testifylint // encoded-compare: the bytes are the point, JSONEq would accept a re-encoding
+	require.Equal(t, samplePluginManifest, string(sent), "the chart's file byte for byte")
+	require.Equal(t, fmt.Sprintf("%x", sha256.Sum256(sent)), push.body["manifest_sha256"])
+	require.True(t, s.fixture.packages[0].HasPluginManifest)
+	require.Equal(t, cp.PluginInstallationStateActive, s.installation().State)
+}
+
+func TestApplyAddsThePluginManifestToAPackageRegisteredWithoutIt(t *testing.T) {
+	s := planSampleChart(t, false, withPluginManifest(samplePluginManifest))
+	registration := writeTestFile(t, "registration-manifest.json", sampleChartFiles[pluginChartManifestFile])
+	_, _, err := pmRun(s.ctx, pmTestCmd, "register-package", registration, "--"+pluginManagerManifestSHA256Flag, fmt.Sprintf("%x", sha256.Sum256([]byte(samplePluginManifest))),
+		reasonArg, "registered by an octl without --plugin-manifest")
+	require.NoError(t, err)
+	require.False(t, s.fixture.packages[0].HasPluginManifest)
+
+	_, stderr, err := s.apply()
+	require.NoError(t, err)
+	require.Contains(t, stderr, "Register the package: done.\n")
+	require.Len(t, s.fixture.packages, 1)
+	require.True(t, s.fixture.packages[0].HasPluginManifest)
+
+	s.fixture.clearRequests()
+	_, stderr, err = s.apply()
+	require.NoError(t, err)
+	require.Contains(t, stderr, "Register the package: skipped (package "+s.fixture.packages[0].ManifestSha256+" is registered).\n")
+	require.NotContains(t, s.fixture.requestLines(), pmPostPackages)
 }
 
 func TestApplyContinuesWhereItStopped(t *testing.T) {

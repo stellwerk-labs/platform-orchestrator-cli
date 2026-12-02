@@ -4,7 +4,10 @@ import (
 	"archive/tar"
 	"compress/gzip"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -20,6 +23,9 @@ const (
 	pluginChartMetadataFile = "Chart.yaml"
 	pluginChartValuesFile   = "values.yaml"
 	pluginChartManifestFile = "files/registration-manifest.json"
+	// The plugin manifest of the package, whose SHA-256 names it. Charts of
+	// plugin versions before Core kept plugin manifests do not ship it.
+	pluginChartPluginManifestFile = "files/plugin-manifest.json"
 	// The runtime dependency's alias is the second part of every name the
 	// chart gives its workload: <release>-runtime.
 	pluginChartRuntimeAlias = "runtime"
@@ -28,7 +34,7 @@ const (
 )
 
 var (
-	pluginChartFiles   = []string{pluginChartMetadataFile, pluginChartValuesFile, pluginChartManifestFile}
+	pluginChartFiles   = []string{pluginChartMetadataFile, pluginChartValuesFile, pluginChartManifestFile, pluginChartPluginManifestFile}
 	pinnedOCIReference = regexp.MustCompile(`^oci://[^@]+@sha256:[0-9a-f]{64}$`)
 	sha256Hex          = regexp.MustCompile(`^[0-9a-f]{64}$`)
 )
@@ -46,6 +52,11 @@ type pluginChart struct {
 	audience                string
 	hasUI                   bool
 	registrationManifest    json.RawMessage
+	// pluginManifest is files/plugin-manifest.json byte for byte, nil when
+	// the chart ships none.
+	pluginManifest []byte
+	// licenceTrust is the licence trust the plugin manifest brings, if any.
+	licenceTrust *licenceTrustDocument
 }
 
 // pluginChartReference turns the CHART argument into the reference the plan
@@ -142,8 +153,9 @@ func readChartArchive(path string) (map[string][]byte, error) {
 	}
 }
 
-// chartMetadata and chartValues are the parts of Chart.yaml and values.yaml
-// the contract is about.
+// chartMetadata, chartValues and chartPluginManifest are the parts of
+// Chart.yaml, values.yaml and files/plugin-manifest.json the contract is
+// about.
 type chartMetadata struct {
 	Name         string `json:"name"`
 	Version      string `json:"version"`
@@ -171,6 +183,31 @@ type chartValues struct {
 	} `json:"runtime"`
 }
 
+type chartPluginManifest struct {
+	PluginID      string `json:"pluginId"`
+	PluginVersion string `json:"pluginVersion"`
+	Entitlement   struct {
+		Trust *licenceTrustDocument `json:"trust"`
+	} `json:"entitlement"`
+}
+
+// licenceTrustDocument is the part of a licence trust document (the format
+// of Core's operator trust file) that a reviewer needs to see. Core verifies
+// the whole document; the plan only shows it.
+type licenceTrustDocument struct {
+	TrustClass string `json:"trust_class"`
+	Issuers    []struct {
+		ID        string   `json:"id"`
+		PluginIDs []string `json:"plugin_ids"`
+		Keys      []struct {
+			KID string `json:"kid"`
+			// Unix seconds; ValidUntil 0 is no end.
+			ValidFrom  int64 `json:"valid_from"`
+			ValidUntil int64 `json:"valid_until"`
+		} `json:"keys"`
+	} `json:"issuers"`
+}
+
 func parsePluginChart(reference string, files map[string][]byte) (pluginChart, error) {
 	var violations []string
 	require := func(holds bool, violation string) {
@@ -179,7 +216,7 @@ func parsePluginChart(reference string, files map[string][]byte) (pluginChart, e
 		}
 	}
 	for _, name := range pluginChartFiles {
-		require(files[name] != nil, name+" is missing")
+		require(files[name] != nil || name == pluginChartPluginManifestFile, name+" is missing")
 	}
 	var metadata chartMetadata
 	if err := yaml.Unmarshal(files[pluginChartMetadataFile], &metadata); err != nil {
@@ -203,6 +240,18 @@ func parsePluginChart(reference string, files map[string][]byte) (pluginChart, e
 	require(runtime.WorkloadIdentity.Audience != "", pluginChartValuesFile+" lacks runtime.workloadIdentity.audience")
 	require(runtime.UI.Enabled != nil, pluginChartValuesFile+" lacks runtime.ui.enabled")
 	require(files[pluginChartManifestFile] == nil || json.Valid(files[pluginChartManifestFile]), pluginChartManifestFile+" is not JSON")
+	var pluginManifest chartPluginManifest
+	if raw := files[pluginChartPluginManifestFile]; raw != nil {
+		sum := sha256.Sum256(raw)
+		digest := hex.EncodeToString(sum[:])
+		require(digest == runtime.Package.ManifestSHA256, fmt.Sprintf("%s has SHA-256 %s, not runtime.package.manifestSHA256", pluginChartPluginManifestFile, digest))
+		if err := json.Unmarshal(raw, &pluginManifest); err != nil {
+			require(false, pluginChartPluginManifestFile+": "+err.Error())
+		} else {
+			require(pluginManifest.PluginID == runtime.Plugin.ID && pluginManifest.PluginVersion == runtime.Plugin.Version,
+				fmt.Sprintf("%s is %s %s, not runtime.plugin.id and .version", pluginChartPluginManifestFile, pluginManifest.PluginID, pluginManifest.PluginVersion))
+		}
+	}
 	if len(violations) > 0 {
 		return pluginChart{}, errors.Errorf("chart %s does not follow the plugin chart contract: %s", reference, strings.Join(violations, "; "))
 	}
@@ -210,6 +259,6 @@ func parsePluginChart(reference string, files map[string][]byte) (pluginChart, e
 		name: metadata.Name, version: metadata.Version,
 		pluginID: runtime.Plugin.ID, pluginVersion: runtime.Plugin.Version, port: runtime.Plugin.Port,
 		manifestSHA256: runtime.Package.ManifestSHA256, audience: runtime.WorkloadIdentity.Audience, hasUI: *runtime.UI.Enabled,
-		registrationManifest: files[pluginChartManifestFile],
+		registrationManifest: files[pluginChartManifestFile], pluginManifest: files[pluginChartPluginManifestFile], licenceTrust: pluginManifest.Entitlement.Trust,
 	}, nil
 }

@@ -102,3 +102,15 @@ and does not invalidate the existing functional qualification.
 - A step is skipped on the state it finds: Core for package, installation, identities and activation; for the Helm phases the deployed release's chart and user values. Nothing is kept locally besides the site values.
 - An empty admission checker in the plan means "reuse what Core records when the plan is applied". Only when Core records none either is it the first plugin: apply stops before the identities, or creates the checker on request and writes its one-time token to a new file of mode 0600, never to the terminal.
 - The licence request is always JSON, because it is forwarded as it is.
+
+## 2026-12-02: Plugin packages with their plugin manifest
+
+Core can keep a package's plugin manifest (`plugin-manifest.json`, the file whose SHA-256 names the package) and verify the plugin's licences against the licence trust in it once the installation is active (Control Plane `22ced44`, unpublished).
+
+- `register-package --plugin-manifest` sends the file's exact bytes; `--manifest-sha256` then defaults to their SHA-256, and a differing one is refused before Core is asked. One of the two flags is required (`MarkFlagsOneRequired`). Without the new flag the request is unchanged.
+- The plan carries the plugin manifest by its SHA-256 (`plugin.manifestSHA256`, already there) and `plugin.hasPluginManifest`, not by its bytes. apply reads the file from the chart again; the contract check (file SHA-256 = `runtime.package.manifestSHA256`) and the chart check (that digest and the presence = the plan's) make it the reviewed file. Reasons: the registration manifest and the Helm chart already travel by chart reference, the plan stays readable (no base64 blob of up to 256 KiB), and the SHA-256 is how Core and the runtime identify the file anyway. With `--skip-check chart` apply follows the chart, and Core still refuses bytes whose SHA-256 is not the registered digest.
+- The plan shows the licence trust under `licenceTrust`: `source` in the words of Core's installation read (`package` or `operator_file`), the trust class, per issuer the plugin IDs and the key IDs with their validity as RFC 3339 (no `validUntil`: no end). octl verifies no signature and interprets no key; Core is the verifier. apply never reads this summary.
+- The plan schema stays at version 1: plan and apply are unreleased (no tag contains `08cc5c7`).
+- apply skips registration only while Core has the package with its plugin manifest, or the chart ships none; otherwise it pushes again, which adds the plugin manifest to a package registered without one.
+- apply's step order already fits package trust: it ends after the activation and only then prints the licence request. The help of apply and import-entitlements says to import licences of such a plugin after the activation.
+- The new contract is vendored as a `local-candidate` and left uncommitted, so that the commits are correct once the Control Plane is published; they build only against it.

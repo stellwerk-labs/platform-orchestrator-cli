@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/pkg/errors"
 	"github.com/spf13/cobra"
@@ -48,6 +49,10 @@ type installPlan struct {
 	BackendURL    string         `json:"backendUrl"`
 	UIOrigin      string         `json:"uiOrigin,omitempty"`
 	Identities    planIdentities `json:"identities"`
+	// LicenceTrust shows, for review, the licence trust the plugin manifest
+	// brings. apply registers the plugin manifest plugin.manifestSHA256
+	// names, never this summary.
+	LicenceTrust planLicenceTrust `json:"licenceTrust"`
 	// SiteValues are the Helm values of this site, without the installation
 	// UUID Core has yet to assign. They are the reviewer's to edit: apply
 	// passes on keys it does not know.
@@ -67,6 +72,35 @@ type planPlugin struct {
 	ID             string `json:"id"`
 	Version        string `json:"version"`
 	ManifestSHA256 string `json:"manifestSHA256"`
+	// HasPluginManifest says whether the chart ships the plugin manifest,
+	// the file whose SHA-256 is ManifestSHA256. apply then registers the
+	// package with it: the digest pins exactly the reviewed file.
+	HasPluginManifest bool `json:"hasPluginManifest"`
+}
+
+// planLicenceTrust is what the reviewer needs to know about the licence
+// trust of the plugin. Core verifies it; the plan only shows it.
+type planLicenceTrust struct {
+	// Source is where Core takes the trust from once the installation is
+	// active, named as Core's installation read names it: package when the
+	// plugin manifest brings licence trust, else operator_file, Core's trust
+	// file.
+	Source     cp.PluginInstallationEntitlementTrustSource `json:"source"`
+	TrustClass string                                      `json:"trustClass,omitempty"`
+	Issuers    []planTrustIssuer                           `json:"issuers,omitempty"`
+}
+
+type planTrustIssuer struct {
+	ID        string         `json:"id"`
+	PluginIDs []string       `json:"pluginIds"`
+	Keys      []planTrustKey `json:"keys"`
+}
+
+type planTrustKey struct {
+	KID       string `json:"kid"`
+	ValidFrom string `json:"validFrom"`
+	// ValidUntil is empty for a key without end.
+	ValidUntil string `json:"validUntil,omitempty"`
 }
 
 type planIdentities struct {
@@ -89,6 +123,14 @@ directory. The chart must follow the plugin chart contract: its name is the defa
 dependency has the alias "runtime", values.yaml sets runtime.plugin.id, .version and .port,
 runtime.package.manifestSHA256, runtime.workloadIdentity.audience and runtime.ui.enabled, and the registration
 manifest is files/registration-manifest.json.
+
+A chart may ship the package's plugin manifest as files/plugin-manifest.json: its SHA-256 must then be
+runtime.package.manifestSHA256 and it must name runtime.plugin.id and .version. The plan records that 'apply' registers
+the package with it, and shows the licence trust it brings (entitlement.trust) under licenceTrust for review: per
+issuer the plugins it names and its key IDs with their validity. Core, not octl, verifies that trust and uses it
+instead of its operator trust file once the installation is active. Charts of older plugin versions ship no plugin
+manifest: the package then brings no licence trust (licenceTrust.source operator_file) and the operator trust file
+applies.
 
 The plan takes the plugin from the chart, the Core API URL from the octl configuration and the site from the cluster.
 kubectl reads the cluster, always in --` + pluginPlanKubeContextFlag + `: the ServiceAccount token issuer and, from Core's objects in
@@ -149,6 +191,12 @@ installation UUID.`,
 		if err := writeInstallPlan(cmd, plan); err != nil {
 			return err
 		}
+		if plan.LicenceTrust.Source == cp.PluginInstallationEntitlementTrustSourcePackage {
+			infoMessageF("The package brings licence trust: review licenceTrust in the plan. Once the installation is active, Core verifies the plugin's licences " +
+				"against it instead of its operator trust file: import them after 'apply'.")
+		} else {
+			infoMessageF("The package brings no licence trust: Core verifies the plugin's licences against its operator trust file.")
+		}
 		for _, check := range plan.Checks {
 			if !check.OK {
 				changedMessageF("Check %s failed: %s", check.Name, check.Detail)
@@ -183,10 +231,11 @@ func newInstallPlan(cmd *cobra.Command, site pluginSite, reference string, chart
 	plan := installPlan{
 		SchemaVersion: installPlanSchemaVersion, CoreAPIURL: MustConfiguration(cmd.Context()).ApiUrl, KubeContext: site.kubeContext,
 		Chart:   planChart{Reference: reference, Name: chart.name, Version: chart.version},
-		Plugin:  planPlugin{ID: chart.pluginID, Version: chart.pluginVersion, ManifestSHA256: chart.manifestSHA256},
+		Plugin:  chart.plannedPlugin(),
 		Release: release, Namespace: namespace,
-		BackendURL: fmt.Sprintf("https://%s-%s.%s.svc:%d", release, pluginChartRuntimeAlias, namespace, chart.port),
-		Identities: planIdentities{ServiceAccount: release + "-" + pluginChartRuntimeAlias, Audience: chart.audience},
+		BackendURL:   fmt.Sprintf("https://%s-%s.%s.svc:%d", release, pluginChartRuntimeAlias, namespace, chart.port),
+		Identities:   planIdentities{ServiceAccount: release + "-" + pluginChartRuntimeAlias, Audience: chart.audience},
+		LicenceTrust: planLicenceTrustOf(chart.licenceTrust),
 	}
 	var err error
 	if plan.Identities.WorkloadIssuer, err = flagOrDiscovered(cmd, pluginManagerWorkloadIssuerFlag, "the ServiceAccount token issuer", site.serviceAccountIssuer); err != nil {
@@ -211,6 +260,33 @@ func newInstallPlan(cmd *cobra.Command, site pluginSite, reference string, chart
 		"runtime":    runtime,
 	}
 	return plan, nil
+}
+
+// plannedPlugin is what the plan records about the chart's plugin.
+func (c pluginChart) plannedPlugin() planPlugin {
+	return planPlugin{ID: c.pluginID, Version: c.pluginVersion, ManifestSHA256: c.manifestSHA256, HasPluginManifest: c.pluginManifest != nil}
+}
+
+// planLicenceTrustOf shows the licence trust a plugin manifest brings: per
+// issuer the plugins it names and its key IDs with their validity window.
+func planLicenceTrustOf(trust *licenceTrustDocument) planLicenceTrust {
+	if trust == nil {
+		return planLicenceTrust{Source: cp.PluginInstallationEntitlementTrustSourceOperatorFile}
+	}
+	shown := planLicenceTrust{Source: cp.PluginInstallationEntitlementTrustSourcePackage, TrustClass: trust.TrustClass}
+	at := func(seconds int64) string { return time.Unix(seconds, 0).UTC().Format(time.RFC3339) }
+	for _, issuer := range trust.Issuers {
+		keys := []planTrustKey{}
+		for _, key := range issuer.Keys {
+			shownKey := planTrustKey{KID: key.KID, ValidFrom: at(key.ValidFrom)}
+			if key.ValidUntil != 0 {
+				shownKey.ValidUntil = at(key.ValidUntil)
+			}
+			keys = append(keys, shownKey)
+		}
+		shown.Issuers = append(shown.Issuers, planTrustIssuer{ID: issuer.ID, PluginIDs: issuer.PluginIDs, Keys: keys})
+	}
+	return shown
 }
 
 // uiSiteValues are the site values of the plugin UI. It is served like

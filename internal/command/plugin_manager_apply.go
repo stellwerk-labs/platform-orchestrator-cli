@@ -44,7 +44,8 @@ var ApplyPluginInstallation = &cobra.Command{
 	Short: "Install a plugin as its reviewed plan says: register, install, identities, Helm phases, activate",
 	Long: `Install a plugin as the reviewed plan of 'plan' says:
 
-  1. register the package from the chart's registration manifest,
+  1. register the package from the chart's registration manifest and, when the plan says the chart ships one
+     (plugin.hasPluginManifest), with its plugin manifest; a package registered without it gets it added,
   2. create the installation (Core assigns the installation UUID),
   3. create the installation's identities in IAM and record them,
   4. write the site values with the installation UUID to --` + pluginApplyValuesOutFlag + `: later 'helm upgrade's need them too,
@@ -66,7 +67,13 @@ stops before it creates identities: the checker's token is shown once and has to
 With --` + pluginApplyCreateCheckerFlag + ` it creates the checker and writes that token only to --` + pluginApplyCheckerTokenFlag + `,
 a new file of mode 0600.
 
-It ends with the licence request for the installation on standard output, as JSON.`,
+The plan holds the SHA-256 of the plugin manifest, not its bytes: apply reads the file from the chart again, and the
+chart check refuses a chart whose plugin manifest is not the one the plan was written for. So apply registers exactly
+the reviewed plugin manifest.
+
+It ends with the licence request for the installation on standard output, as JSON. Import the licence Stellwerk sends
+after that ('import-entitlements'): when the package brings licence trust (licenceTrust in the plan), Core verifies
+licences against it only once the installation is active.`,
 	Example: `  # Apply a reviewed plan.
   octl plugin-manager apply drift-plan.yaml --reason "Install Drift Detection"
 
@@ -234,10 +241,16 @@ func (a *pluginApply) registerPackage() (string, error) {
 		return "", err
 	}
 	digest := a.plan.Plugin.ManifestSHA256
-	if slices.ContainsFunc(packages, func(item cp.PluginPackage) bool { return item.ManifestSha256 == digest }) {
+	// One digest is one plugin manifest, so a registered package is done
+	// unless it lacks the plugin manifest the chart ships: pushing it again
+	// with the plugin manifest adds it.
+	registered := func(item cp.PluginPackage) bool {
+		return item.ManifestSha256 == digest && (item.HasPluginManifest || a.chart.pluginManifest == nil)
+	}
+	if slices.ContainsFunc(packages, registered) {
 		return "package " + digest + " is registered", nil
 	}
-	_, err = a.w.registerPackage(a.chart.registrationManifest, digest, nil)
+	_, err = a.w.registerPackage(a.chart.registrationManifest, digest, a.chart.pluginManifest)
 	return "", err
 }
 

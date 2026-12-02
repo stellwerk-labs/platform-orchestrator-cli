@@ -303,7 +303,12 @@ func (f *pluginManagerServer) mutate(r *http.Request, raw []byte) (int, any, boo
 		f.decode(raw, &body)
 		for i := range f.packages {
 			if f.packages[i].ManifestSha256 == body.ManifestSha256 {
-				return http.StatusCreated, &f.packages[i], false
+				// Pushing the package again with its plugin manifest adds it.
+				added := body.PluginManifest != nil && !f.packages[i].HasPluginManifest
+				if added {
+					f.packages[i].HasPluginManifest = true
+				}
+				return http.StatusCreated, &f.packages[i], added
 			}
 		}
 		// A real registration manifest names the plugin "id".
@@ -847,8 +852,9 @@ func TestPluginManagerTakesThePackageDigestFromThePluginManifest(t *testing.T) {
 
 func TestPluginManagerPluginManifestRefusalsSayWhatToDo(t *testing.T) {
 	for code, hint := range map[string]string{
-		pluginPackageManifestRequired: "This plugin's packages are registered with their plugin manifest, so a new package needs its own: pass --plugin-manifest <plugin-manifest.json>",
-		pluginPackageManifestInvalid:  "Core refused the plugin manifest, not the registration manifest: register the plugin-manifest.json of this very package, unchanged",
+		pluginPackageManifestRequired: "This plugin's packages are registered with their plugin manifest, so a new package needs its own: pass --plugin-manifest <plugin-manifest.json>, " +
+			"or plan a chart that ships files/plugin-manifest.json",
+		pluginPackageManifestInvalid: "Core refused the plugin manifest, not the registration manifest: register the plugin-manifest.json of this very package, unchanged",
 	} {
 		fixture, ctx := newPluginManagerServer(t)
 		fixture.refuse = map[string]string{pmPostPackages: code}

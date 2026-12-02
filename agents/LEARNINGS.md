@@ -63,3 +63,10 @@ dynamic schemas, examples and imports.
 A Plugin Manager writer chains revisions only when every write follows the revision of its answer: registering a package did not, which a single-step command never showed.
 An unquoted all-digit SHA-256 in a values file is a YAML number, for Helm as for the CLI; chart authors must quote hashes.
 Tests for external programs put one stub script on PATH as both kubectl and helm. It answers from a directory per kube context, so a call without the plan's context finds nothing and fails. The pinned golangci-lint needs the pinned Go toolchain to run.
+
+## 2026-12-02: Plugin packages with their plugin manifest
+
+testifylint's encoded-compare flags `require.Equal` on JSON-looking strings, also as `[]byte`. Where the exact bytes are the point, suppress it with that reason: `JSONEq` accepts a re-encoding.
+Run the pinned lint before every commit, not only before the last: a finding in an earlier local commit can then only be fixed by another commit, since history is not rewritten.
+A `local-candidate` Core contract makes `make check-api-specs` and `TestCoreContractMatchesRecordedSource` need `CP_SPEC_PATH` (the Control Plane's `openapi/spec.yaml`). The pinned golangci-lint 2.11.4 installs from the module cache into a scratch `GOBIN` with `go install ...@v2.11.4` under `GOTOOLCHAIN=go1.26.11`.
+A commit that depends on an uncommitted vendored contract is verified in a throwaway `git worktree` of the commit with the contract files copied in.

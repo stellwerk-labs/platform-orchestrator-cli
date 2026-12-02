@@ -5,6 +5,8 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"crypto/sha256"
+	"fmt"
 	"maps"
 	"net/http"
 	"os"
@@ -222,6 +224,24 @@ dependencies:
 	pluginChartManifestFile: `{"id":"` + samplePlugin + `","version":"` + samplePluginVersion + `"}`,
 }
 
+// samplePluginManifest is the plugin manifest of the sample package. It
+// brings the licence trust of one issuer with two keys, the second without end.
+const samplePluginManifest = `{"entitlement":{"features":["sample"],"limits":[],"mode":"required","trust":{"issuers":[{"id":"example","keys":[` +
+	`{"kid":"c2FtcGxlLTIwMjY","public_key_pem":"-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAazPqURlgC8DAl0Ukw/Lcv5E2eZHM3HpG3vFD+4SDYfA=\n-----END PUBLIC KEY-----\n",` +
+	`"purposes":["grant","revocation"],"valid_from":1792022400,"valid_until":1823558400},` +
+	`{"kid":"c2FtcGxlLTIwMjc","public_key_pem":"-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAIP4awnzchfs/XmyNgSQq2JRi5sPLDlzPC4wlIbotDOw=\n-----END PUBLIC KEY-----\n",` +
+	`"purposes":["grant","revocation"],"valid_from":1823558400,"valid_until":0}],"plugin_ids":["` + samplePlugin + `"]}],"schema_version":1,"trust_class":"production"}},` +
+	`"pluginId":"` + samplePlugin + `","pluginVersion":"` + samplePluginVersion + `","schemaVersion":1}` + "\n"
+
+// withPluginManifest makes the sample chart ship a plugin manifest and pin
+// its SHA-256 in values.yaml, as packaging a plugin chart does.
+func withPluginManifest(manifest string) map[string]string {
+	return map[string]string{
+		pluginChartPluginManifestFile: manifest,
+		pluginChartValuesFile:         strings.Replace(sampleChartFiles[pluginChartValuesFile], samplePackage, fmt.Sprintf("%x", sha256.Sum256([]byte(manifest))), 1),
+	}
+}
+
 // sampleChartWith returns the files of the sample chart. A replacement
 // changes or adds one of its files; an empty one removes it.
 func sampleChartWith(replace map[string]string) map[string]string {
@@ -306,6 +326,7 @@ func TestPlanDescribesTheInstallationFromTheChartAndTheCluster(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, stdout)
 	require.Contains(t, stderr, "Plan written to "+file+". Review it, then run 'octl plugin-manager apply "+file+" --reason <text>'.")
+	require.Contains(t, stderr, "The package brings no licence trust: Core verifies the plugin's licences against its operator trust file.\n")
 	info, err := os.Stat(file)
 	require.NoError(t, err)
 	require.Equal(t, os.FileMode(0o600), info.Mode().Perm())
@@ -318,7 +339,8 @@ func TestPlanDescribesTheInstallationFromTheChartAndTheCluster(t *testing.T) {
 		Chart:   planChart{Reference: chart, Name: sampleChart, Version: sampleChartVersion},
 		Plugin:  planPlugin{ID: samplePlugin, Version: samplePluginVersion, ManifestSHA256: samplePackage},
 		Release: sampleChart, Namespace: stubNamespace, BackendURL: sampleBackend, UIOrigin: "https://" + stubUIHost,
-		Identities: planIdentities{WorkloadIssuer: pmTestIssuer, ServiceAccount: "sample-plugin-runtime", Audience: sampleAudience, AdmissionCheckerID: checker.String()},
+		Identities:   planIdentities{WorkloadIssuer: pmTestIssuer, ServiceAccount: "sample-plugin-runtime", Audience: sampleAudience, AdmissionCheckerID: checker.String()},
+		LicenceTrust: planLicenceTrust{Source: cp.PluginInstallationEntitlementTrustSourceOperatorFile},
 		SiteValues: map[string]any{
 			"backendTLS": map[string]any{"issuerRef": map[string]any{"name": stubPluginCA}},
 			"runtime": map[string]any{
@@ -464,6 +486,14 @@ func TestPlanRefusesAChartOutsideTheContract(t *testing.T) {
 		"values of another kind of chart": {replace: map[string]string{pluginChartValuesFile: "replicaCount: 1\nruntime:\n  package:\n    manifestSHA256: abc\n"},
 			want: "values.yaml lacks runtime.plugin.id; values.yaml lacks runtime.plugin.version; values.yaml lacks runtime.plugin.port; " +
 				"values.yaml has no runtime.package.manifestSHA256 of 64 hex characters; values.yaml lacks runtime.workloadIdentity.audience; values.yaml lacks runtime.ui.enabled"},
+		"plugin manifest of another package": {replace: map[string]string{pluginChartPluginManifestFile: samplePluginManifest},
+			want: fmt.Sprintf("files/plugin-manifest.json has SHA-256 %x, not runtime.package.manifestSHA256", sha256.Sum256([]byte(samplePluginManifest)))},
+		"plugin manifest of another plugin": {replace: withPluginManifest(strings.Replace(samplePluginManifest, `"pluginId":"`+samplePlugin, `"pluginId":"dev.example.other`, 1)),
+			want: "files/plugin-manifest.json is dev.example.other 1.2.3, not runtime.plugin.id and .version"},
+		"plugin manifest of another version": {replace: withPluginManifest(strings.Replace(samplePluginManifest, `"pluginVersion":"`+samplePluginVersion, `"pluginVersion":"1.2.4`, 1)),
+			want: "files/plugin-manifest.json is dev.example.sample 1.2.4, not runtime.plugin.id and .version"},
+		"plugin manifest is not JSON": {replace: withPluginManifest("pluginId: " + samplePlugin + "\n"),
+			want: "files/plugin-manifest.json: invalid character 'p' looking for beginning of value"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			chart := writeSampleChart(t, test.replace)
@@ -475,6 +505,24 @@ func TestPlanRefusesAChartOutsideTheContract(t *testing.T) {
 	_, _, err := pmPlan(t, ctx, writeTestFile(t, "notes.txt", "not a chart"))
 	require.ErrorContains(t, err, "is neither a chart directory nor a chart archive (.tgz)")
 	require.Empty(t, cluster.calls(), "a refused chart reads nothing from the cluster")
+}
+
+func TestPlanShowsTheLicenceTrustOfThePluginManifest(t *testing.T) {
+	_, ctx := newPluginManagerServer(t)
+	newStubCluster(t)
+
+	plan, stderr, err := pmPlan(t, ctx, writeSampleChart(t, withPluginManifest(samplePluginManifest)))
+	require.NoError(t, err)
+	digest := fmt.Sprintf("%x", sha256.Sum256([]byte(samplePluginManifest)))
+	require.Equal(t, planPlugin{ID: samplePlugin, Version: samplePluginVersion, ManifestSHA256: digest, HasPluginManifest: true}, plan.Plugin)
+	require.Equal(t, planLicenceTrust{Source: cp.PluginInstallationEntitlementTrustSourcePackage, TrustClass: "production", Issuers: []planTrustIssuer{{
+		ID: "example", PluginIDs: []string{samplePlugin}, Keys: []planTrustKey{
+			{KID: "c2FtcGxlLTIwMjY", ValidFrom: "2026-10-15T00:00:00Z", ValidUntil: "2027-10-15T00:00:00Z"},
+			{KID: "c2FtcGxlLTIwMjc", ValidFrom: "2027-10-15T00:00:00Z"},
+		},
+	}}}, plan.LicenceTrust)
+	require.Contains(t, stderr, "The package brings licence trust: review licenceTrust in the plan. Once the installation is active, "+
+		"Core verifies the plugin's licences against it instead of its operator trust file: import them after 'apply'.\n")
 }
 
 func TestPlanRequiresWhatItCannotDiscoverSafely(t *testing.T) {

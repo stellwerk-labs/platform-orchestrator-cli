@@ -105,7 +105,8 @@ func pluginManagerError(op string, status int, raw []byte, installationID string
 	case pluginPackageManifestInvalid:
 		return errors.Errorf("%s. Core refused the plugin manifest, not the registration manifest: register the plugin-manifest.json of this very package, unchanged", refused)
 	case pluginPackageManifestRequired:
-		return errors.Errorf("%s. This plugin's packages are registered with their plugin manifest, so a new package needs its own: pass --%s <plugin-manifest.json>", refused, pluginManagerPluginManifestFlag)
+		return errors.Errorf("%s. This plugin's packages are registered with their plugin manifest, so a new package needs its own: pass --%s <plugin-manifest.json>, "+
+			"or plan a chart that ships %s", refused, pluginManagerPluginManifestFlag, pluginChartPluginManifestFile)
 	case pluginRevisionConflict:
 		return errors.Errorf("%s. Review the current state with 'octl get plugin-installations' and run the command again; without --%s it uses the current revision", refused, pluginManagerExpectedRevisionFlag)
 	case "plugin_manager_forbidden":
@@ -433,9 +434,9 @@ The plugin manifest (plugin-manifest.json) is the file of the package the plugin
 upgrades name the package by its SHA-256. --plugin-manifest sends the file's exact bytes, and --manifest-sha256 then
 defaults to their SHA-256; a --manifest-sha256 that differs is refused before anything is sent. Core checks that the
 plugin manifest names the plugin, version and entitlement of the registration manifest and keeps it with the package.
-When it brings licence trust (entitlement.trust), Core verifies the plugin's licences against that trust instead of
-its operator trust file while the installation is active or disabled, that is after the running plugin proved the
-package at activation. A plugin chart ships the file as files/plugin-manifest.json.
+When it brings licence trust (entitlement.trust), Core uses that trust for the plugin's licences instead of its
+operator trust file, from the activation on (see 'import-entitlements'). A plugin chart ships the file as
+files/plugin-manifest.json.
 
 Without --plugin-manifest, --manifest-sha256 names the package and Core keeps its operator trust file for the plugin.
 Once a package of a plugin is registered with its plugin manifest, every new package of that plugin needs its own.
