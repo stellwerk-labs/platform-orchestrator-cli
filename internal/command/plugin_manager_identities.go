@@ -2,6 +2,7 @@ package command
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/google/uuid"
 	"github.com/pkg/errors"
@@ -43,9 +44,13 @@ type pluginWorkload struct {
 	issuer, namespace, serviceAccount, audience string
 }
 
+func (w pluginWorkload) String() string {
+	return fmt.Sprintf("ServiceAccount %s/%s with tokens of issuer %s for audience %s", w.namespace, w.serviceAccount, w.issuer, w.audience)
+}
+
 // workloadBinding returns the binding of the installation: the one IAM
-// already holds, else a new one with a new platform principal, named after
-// the plugin unless principalName is set.
+// already holds, if it binds this workload, else a new one with a new
+// platform principal, named after the plugin unless principalName is set.
 func workloadBinding(ctx context.Context, item cp.PluginInstallation, workload pluginWorkload, principalName string) (iam.PluginWorkloadBinding, error) {
 	client := MustIamClient(ctx)
 	list, err := client.ListPluginWorkloadBindingsWithResponse(ctx)
@@ -60,6 +65,10 @@ func workloadBinding(ctx context.Context, item cp.PluginInstallation, workload p
 		}
 		if binding.ServiceUserScope != iam.ServiceUserScopePlatform {
 			return iam.PluginWorkloadBinding{}, errors.Errorf("IAM binds installation %s to service user %s of an organization; revoke binding %s in IAM (DELETE /plugin-workload-bindings/%s) and run the command again", item.InstallationId, binding.ServiceUserId, binding.Id, binding.Id)
+		}
+		if bound := (pluginWorkload{issuer: binding.Issuer, namespace: binding.Namespace, serviceAccount: binding.ServiceAccount, audience: binding.Audience}); bound != workload {
+			return iam.PluginWorkloadBinding{}, errors.Errorf("IAM binds installation %s to the %s, not to the %s; revoke binding %s in IAM (DELETE /plugin-workload-bindings/%s) and run the command again",
+				item.InstallationId, bound, workload, binding.Id, binding.Id)
 		}
 		infoMessageF("IAM already binds installation %s to platform principal %s.", item.InstallationId, binding.ServiceUserId)
 		return binding, nil
@@ -110,7 +119,8 @@ command asks IAM to bind the plugin's Kubernetes ServiceAccount to the installat
 (POST /plugin-workload-bindings), creates the admission checker, a platform principal with a static token
 (POST /platform-principals, which the Data Plane presents too), and records both with the installation. It needs the
 platform permission plugin_workload_binding_write and a user token. The installation must be in state installed; an
-installation already bound in IAM keeps its principal.
+installation already bound in IAM keeps its principal, but only when the binding names the same issuer, namespace,
+ServiceAccount and audience: another binding is refused, and has to be revoked in IAM first.
 
 The admission checker's token is shown once, in the output. If recording fails after it was created, the output still
 carries it: pass the checker to the next run with --` + pluginManagerAdmissionCheckerFlag + ` instead of creating another.`,

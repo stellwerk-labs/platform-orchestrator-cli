@@ -238,6 +238,23 @@ func TestCreateIdentitiesExplainsWhatIAMRefuses(t *testing.T) {
 	require.ErrorContains(t, err, "invalid --"+pluginManagerAdmissionCheckerFlag)
 }
 
+func TestCreateIdentitiesRefusesTheBindingOfAnotherWorkload(t *testing.T) {
+	fixture, ctx := newPluginManagerServer(t)
+	id := pmInstalled(t, fixture, ctx)
+	// The binding is created; the checker is refused, so nothing is recorded.
+	_, _, err := pmRun(ctx, pmIdentityArgs(id, "--"+pluginManagerCheckerExpiryFlag, "0")...)
+	require.ErrorContains(t, err, "when trying to create the admission checker")
+	fixture.iam.clearRequests()
+
+	_, _, err = pmRun(ctx, pmIdentityArgs(id, "--"+pluginManagerWorkloadNamespaceFlag, "other-plugins")...)
+	binding := fixture.iam.bindings[0].Id.String()
+	require.EqualError(t, err, "IAM binds installation "+id+" to the ServiceAccount "+pmTestNamespace+"/"+pmTestAccount+" with tokens of issuer "+pmTestIssuer+" for audience "+pmTestAudience+
+		", not to the ServiceAccount other-plugins/"+pmTestAccount+" with tokens of issuer "+pmTestIssuer+" for audience "+pmTestAudience+
+		"; revoke binding "+binding+" in IAM (DELETE /plugin-workload-bindings/"+binding+") and run the command again")
+	require.Equal(t, []string{"GET " + pmIamBindings}, fixture.iam.requestLines(), "IAM creates nothing")
+	require.Nil(t, fixture.installations[0].ServiceUserId)
+}
+
 func TestCreateIdentitiesRefusesAnInstallationBoundToAnOrganizationServiceUser(t *testing.T) {
 	fixture, ctx := newPluginManagerServer(t)
 	id := pmInstalled(t, fixture, ctx)
