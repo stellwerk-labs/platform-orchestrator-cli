@@ -813,6 +813,7 @@ func TestPluginManagerRegistersThePluginManifestByteForByte(t *testing.T) {
 	require.NoError(t, err)
 	sent, err := base64.StdEncoding.DecodeString(fixture.writes()[0].body["plugin_manifest"].(string))
 	require.NoError(t, err)
+	//nolint:testifylint // encoded-compare: the bytes are the point, JSONEq would accept a re-encoding
 	require.Equal(t, pmPluginManifest, string(sent), "the file's bytes, not a re-encoding of them")
 	digest := fmt.Sprintf("%x", sha256.Sum256([]byte(pmPluginManifest)))
 	require.Contains(t, stderr, "Package "+pmTestPlugin+" 1.0.0 ("+digest+") registered with its plugin manifest, revision 1.\n")
