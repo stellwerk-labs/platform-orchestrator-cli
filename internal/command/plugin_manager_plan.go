@@ -126,19 +126,19 @@ var PlanPluginInstallation = &cobra.Command{
 
 <chart> is an OCI reference pinned by digest (oci://...@sha256:...) or a chart archive (.tgz), not a chart directory:
 the plan records the SHA-256 of the archive, and 'apply' deploys exactly those bytes. The chart must follow the plugin
-chart contract: its name is the default release name, its runtime
-dependency has the alias "runtime", values.yaml sets runtime.plugin.id, .version and .port,
-runtime.package.manifestSHA256, runtime.workloadIdentity.audience and runtime.ui.enabled, and the registration
-manifest is files/registration-manifest.json and names runtime.plugin.id and .version as its id and version.
+chart contract: its name is the default release name, its runtime dependency has the alias "runtime", values.yaml
+sets runtime.plugin.id, .version and .port, runtime.package.manifestSHA256, runtime.workloadIdentity.audience and
+runtime.ui.enabled, and the registration manifest is files/registration-manifest.json, with runtime.plugin.id and
+.version as its id and version.
 
 A chart may ship the package's plugin manifest as files/plugin-manifest.json: its SHA-256 must then be
 runtime.package.manifestSHA256 and it must name runtime.plugin.id and .version. The plan records that 'apply' registers
 the package with it, and shows the licence trust it brings (entitlement.trust) under licenceTrust for review: per
-issuer the plugins it names and its keys, each with its ID, the SHA-256 of the public key in DER (what
-'openssl pkey -pubin -outform DER | sha256sum' prints, to compare with the publisher's announcement) and its validity. Core, not octl, verifies that trust and uses it
-instead of its operator trust file once the installation is active. Charts of older plugin versions ship no plugin
-manifest: the package then brings no licence trust (licenceTrust.source operator_file) and the operator trust file
-applies.
+issuer the plugins it names and its keys, each with its ID, its validity and the SHA-256 of its public key in DER,
+which 'openssl pkey -pubin -outform DER | sha256sum' prints, to compare with what the publisher announced. Core, not
+octl, verifies that trust and uses it instead of its operator trust file once the installation is active. Charts of
+older plugin versions ship no plugin manifest: the package then brings no licence trust (licenceTrust.source
+operator_file) and the operator trust file applies.
 
 The plan takes the plugin from the chart, the Core API URL from the octl configuration and the site from the cluster.
 kubectl reads the cluster, always in --` + pluginPlanKubeContextFlag + `: the ServiceAccount token issuer and, from Core's objects in

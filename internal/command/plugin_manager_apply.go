@@ -63,8 +63,8 @@ Every step whose target state already holds is skipped, and each prints one line
 with what to do. After a failure run the same command again: it continues where it stopped. An installation that is
 already active is left alone: apply changes nothing while its release runs the plan's chart with the plan's values,
 and refuses otherwise. Upgrading the chart or changing the values of a running plugin is done with Helm, as the
-operations guide describes. Nothing is kept locally
-besides the site values.
+operations guide describes. Nothing is kept locally besides the site values and, with --` + pluginApplyCreateCheckerFlag + `,
+the checker's token file.
 
 The command refuses a plan written for another Core API URL or another cluster: the plan records the UID of the
 cluster's kube-system namespace next to the kube context, and a context of the same name that reaches another cluster
@@ -85,11 +85,11 @@ Plan again rather than edit these fields.
 When the plan names no admission checker and Core records none, this is the first plugin of the Core. The command then
 stops before it creates identities: the checker's token is shown once and has to be configured in the Data Plane.
 With --` + pluginApplyCreateCheckerFlag + ` it creates the checker and writes that token only to --` + pluginApplyCheckerTokenFlag + `,
-a new file of mode 0600.
+a new file of mode 0600. If IAM's answer to creating the checker is lost, the file is removed although IAM may hold the
+checker: nobody has its token then. Delete that platform principal in IAM, named after the plugin, and run again.
 
-The plan holds the SHA-256 of the plugin manifest, not its bytes: apply reads the file from the chart again, and the
-chart check refuses a chart whose plugin manifest is not the one the plan was written for. So apply registers exactly
-the reviewed plugin manifest.
+The plan pins the chart archive by its SHA-256, and with it the plugin manifest the chart ships: apply registers
+exactly the reviewed plugin manifest and deploys exactly the reviewed chart.
 
 It ends with the licence request for the installation on standard output, as JSON. Import the licence Stellwerk sends
 after that ('import-entitlements'): when the package brings licence trust (licenceTrust in the plan), Core verifies
