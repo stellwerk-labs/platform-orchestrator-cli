@@ -221,6 +221,17 @@ func TestApplyInstallsThePlanStepByStep(t *testing.T) {
 	require.Equal(t, id, s.siteValues()["runtime"].(map[string]any)["installationId"])
 }
 
+func TestApplyKeepsHelmOnTheClusterOfThePlan(t *testing.T) {
+	s := planSample(t, false)
+	// Helm would let these override the plan's kube context.
+	t.Setenv("HELM_KUBEAPISERVER", "https://api.elsewhere.example.test")
+	t.Setenv("HELM_KUBETOKEN", "token-of-another-cluster")
+
+	_, _, err := s.apply()
+	require.NoError(t, err)
+	require.Contains(t, s.stepCalls(), s.helmRun())
+}
+
 func TestApplyPassesEditedSiteValuesThrough(t *testing.T) {
 	s := planSample(t, false)
 	hostAliases := []any{map[string]any{"ip": "10.0.0.7", "hostnames": []any{"api.example.test"}}}

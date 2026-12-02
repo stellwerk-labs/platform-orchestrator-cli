@@ -86,6 +86,9 @@ echo "$tool $*" >> "$STUB_CLUSTER/calls"
 if [ -e "$STUB_CLUSTER/fail" ]; then
   case "$tool $*" in *"$(cat "$STUB_CLUSTER/fail")"*) echo "error: the stub was told to fail" >&2; exit 1 ;; esac
 fi
+if [ "$tool" = helm ] && env | grep -q '^HELM_KUBE'; then
+  echo "error: helm would talk to the cluster of $(env | grep '^HELM_KUBE' | tr '\n' ' ')" >&2; exit 1
+fi
 if [ -e "$STUB_CLUSTER/hang" ]; then
   case "$tool $*" in *"$(cat "$STUB_CLUSTER/hang")"*) exec sleep 30 ;; esac
 fi

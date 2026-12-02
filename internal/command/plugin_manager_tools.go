@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"os"
 	"os/exec"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -35,6 +37,7 @@ func runTool(ctx context.Context, name string, args ...string) (toolResult, erro
 	var stdout, stderr bytes.Buffer
 	cmd := exec.CommandContext(ctx, name, args...) //nolint:gosec // G204: kubectl or helm with arguments built from the operator's own plan
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	cmd.Env = withoutHelmClusterSettings(os.Environ())
 	// A program that is cut off may leave children that hold its output.
 	cmd.WaitDelay = time.Second
 	err := cmd.Run()
@@ -48,6 +51,13 @@ func runTool(ctx context.Context, name string, args ...string) (toolResult, erro
 		return result, nil
 	}
 	return result, errors.Wrapf(err, "failed to run %s", name)
+}
+
+// withoutHelmClusterSettings drops HELM_KUBE* (API server, token, CA,
+// context and so on): helm would let them override the kube context the
+// plan names and whose cluster apply verified. kubectl does not read them.
+func withoutHelmClusterSettings(environment []string) []string {
+	return slices.DeleteFunc(environment, func(variable string) bool { return strings.HasPrefix(variable, "HELM_KUBE") })
 }
 
 // toolOutput returns what the program printed. A failure names the exact
