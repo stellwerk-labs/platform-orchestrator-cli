@@ -32,7 +32,8 @@ const (
 	helmInContext     = "helm --kube-context " + stubContext + " "
 	helmListRelease   = helmInContext + "list --all -n stellwerk-plugins --filter ^sample-plugin$ -o json"
 	helmGetValues     = helmInContext + "get values sample-plugin -n stellwerk-plugins -o json"
-	kubectlWaitJob    = kubectlInContext + "-n stellwerk-plugins wait --for=condition=complete job/sample-plugin-runtime-migration --timeout=15m"
+	kubectlGetJob     = kubectlInContext + "-n stellwerk-plugins get jobs.batch sample-plugin-runtime-migration --ignore-not-found -o json"
+	kubectlDeleteJob  = kubectlInContext + "-n stellwerk-plugins delete jobs.batch sample-plugin-runtime-migration"
 	kubectlRollout    = kubectlInContext + "-n stellwerk-plugins rollout status deployment/sample-plugin-runtime --timeout=10m"
 	kubectlClusterUID = kubectlInContext + "get namespaces kube-system -o json"
 	sampleSiteValues  = "sample-plugin-site.yaml"
@@ -172,8 +173,9 @@ func TestApplyInstallsThePlanStepByStep(t *testing.T) {
 		kubectlInContext + "get gatewayclasses.gateway.networking.k8s.io envoy -o name",
 		helmListRelease,
 		helmListRelease,
+		kubectlGetJob,
 		s.helmMigrate(),
-		kubectlWaitJob,
+		kubectlGetJob,
 		helmListRelease,
 		s.helmRun(),
 		kubectlRollout,
@@ -466,16 +468,19 @@ func TestApplyContinuesWhereItStopped(t *testing.T) {
 			failed:   "Migrate the database: failed: " + helmInContext + "upgrade --install sample-plugin ",
 			outcomes: []string{skipped, skipped, skipped, done, done, done, done},
 			calls: func(s *plannedSample) []string {
-				return []string{helmListRelease, s.helmMigrate(), kubectlWaitJob, helmListRelease, s.helmRun(), kubectlRollout}
+				return []string{helmListRelease, kubectlGetJob, s.helmMigrate(), kubectlGetJob, helmListRelease, s.helmRun(), kubectlRollout}
 			},
 		},
-		"the migration Job": {
-			stop:     func(s *plannedSample) { s.cluster.failing("wait --for=condition=complete") },
-			resume:   func(s *plannedSample) { s.cluster.failing(""); s.helmDeployed(sampleChartVersion, true) },
-			failed:   "Migrate the database: failed: " + kubectlWaitJob + ": error: the stub was told to fail. Read the migration with 'kubectl --context reference -n stellwerk-plugins logs job/sample-plugin-runtime-migration'",
+		"a failed migration Job": {
+			stop: func(s *plannedSample) {
+				s.cluster.put("migration-job", `{"status":{"conditions":[{"type":"Failed","status":"True","reason":"BackoffLimitExceeded","message":"Job has reached the specified backoff limit"}]}}`)
+			},
+			resume: func(s *plannedSample) { s.cluster.remove("migration-job"); s.helmDeployed(sampleChartVersion, true) },
+			failed: "Migrate the database: failed: job/sample-plugin-runtime-migration failed (BackoffLimitExceeded: Job has reached the specified backoff limit); the next run deletes it and migrates again. " +
+				"Read the migration with 'kubectl --context reference -n stellwerk-plugins logs job/sample-plugin-runtime-migration'",
 			outcomes: []string{skipped, skipped, skipped, done, done, done, done},
 			calls: func(s *plannedSample) []string {
-				return []string{helmListRelease, helmGetValues, kubectlWaitJob, helmListRelease, helmGetValues, s.helmRun(), kubectlRollout}
+				return []string{helmListRelease, helmGetValues, kubectlGetJob, kubectlDeleteJob, s.helmMigrate(), kubectlGetJob, helmListRelease, helmGetValues, s.helmRun(), kubectlRollout}
 			},
 		},
 		"the runtime upgrade": {
@@ -484,7 +489,7 @@ func TestApplyContinuesWhereItStopped(t *testing.T) {
 			failed:   "Start the runtime: failed: " + helmInContext + "upgrade sample-plugin ",
 			outcomes: []string{skipped, skipped, skipped, done, done, done, done},
 			calls: func(s *plannedSample) []string {
-				return []string{helmListRelease, helmGetValues, kubectlWaitJob, helmListRelease, helmGetValues, s.helmRun(), kubectlRollout}
+				return []string{helmListRelease, helmGetValues, kubectlGetJob, kubectlGetJob, helmListRelease, helmGetValues, s.helmRun(), kubectlRollout}
 			},
 		},
 		"the rollout": {
@@ -548,18 +553,22 @@ func TestApplyOfAFinishedInstallationChangesNothing(t *testing.T) {
 	require.Equal(t, []string{helmListRelease, helmGetValues, helmListRelease, helmGetValues, kubectlRollout}, s.stepCalls(), "the rollout is still verified")
 }
 
-func TestApplyUpgradesAReleaseThatDoesNotHoldThePlan(t *testing.T) {
+func TestApplyMigratesAgainWhenTheReleaseDoesNotHoldThePlan(t *testing.T) {
+	// The plugin runtime never proved the installation: it stays installed.
 	s := planSample(t, false)
+	s.fixture.activationRefusal = pmTestUnreachable
 	_, _, err := s.apply()
-	require.NoError(t, err)
+	require.ErrorContains(t, err, "Activate the installation: failed: ")
 
-	// Another chart version is deployed with the same values: both phases run.
+	// Another chart version is deployed with the same values: both phases run,
+	// and the complete migration Job of the earlier run is replaced.
 	s.helmDeployed("1.2.2", false)
 	s.cluster.calls()
 	_, stderr, err := s.apply()
-	require.NoError(t, err)
-	require.Equal(t, []string{helmListRelease, s.helmMigrate(), kubectlWaitJob, helmListRelease, s.helmRun(), kubectlRollout}, s.stepCalls())
-	require.Equal(t, []string{pmStepSkipped, pmStepSkipped, pmStepSkipped, pmStepDone, pmStepDone, pmStepDone, pmStepSkipped}, stepOutcomes(stderr))
+	require.ErrorContains(t, err, "Activate the installation: failed: ")
+	require.Equal(t, []string{helmListRelease, kubectlGetJob, kubectlDeleteJob, s.helmMigrate(), kubectlGetJob, helmListRelease, s.helmRun(), kubectlRollout}, s.stepCalls())
+	require.Equal(t, []string{pmStepSkipped, pmStepSkipped, pmStepSkipped, pmStepDone, pmStepDone, pmStepDone}, stepOutcomes(stderr))
+	require.Contains(t, stderr, "Deleting job/sample-plugin-runtime-migration (complete) to run the migration again.\n")
 
 	// The plan's chart is deployed, but a reviewer changed the site values since.
 	s.helmDeployed(sampleChartVersion, false)
@@ -568,8 +577,16 @@ func TestApplyUpgradesAReleaseThatDoesNotHoldThePlan(t *testing.T) {
 	})
 	s.cluster.calls()
 	_, _, err = s.apply()
-	require.NoError(t, err)
-	require.Equal(t, []string{helmListRelease, helmGetValues, s.helmMigrate(), kubectlWaitJob, helmListRelease, helmGetValues, s.helmRun(), kubectlRollout}, s.stepCalls())
+	require.ErrorContains(t, err, "Activate the installation: failed: ")
+	require.Equal(t, []string{helmListRelease, helmGetValues, kubectlGetJob, kubectlDeleteJob, s.helmMigrate(), kubectlGetJob, helmListRelease, helmGetValues, s.helmRun(), kubectlRollout}, s.stepCalls())
+
+	// The release is in its migration phase, but the Job is gone: it runs again.
+	s.helmDeployed(sampleChartVersion, true)
+	s.cluster.remove(stubNamespace + "/jobs.batch/sample-plugin-runtime-migration")
+	s.cluster.calls()
+	_, _, err = s.apply()
+	require.ErrorContains(t, err, "Activate the installation: failed: ")
+	require.Equal(t, []string{helmListRelease, helmGetValues, kubectlGetJob, s.helmMigrate(), kubectlGetJob, helmListRelease, helmGetValues, s.helmRun(), kubectlRollout}, s.stepCalls())
 }
 
 func TestApplyStopsBeforeTheIdentitiesOfTheFirstPlugin(t *testing.T) {

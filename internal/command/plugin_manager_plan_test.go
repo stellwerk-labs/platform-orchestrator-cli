@@ -72,6 +72,7 @@ var verifiedChartPath = regexp.MustCompile(`\S*/octl-verified-chart-[0-9]+/chart
 //	<context>/<namespace or _>/<resource>/_list    what listing the resource answers
 //	<context>/raw/<path>                   what 'kubectl get --raw <path>' answers
 //	<context>/helm-list, helm-values       what 'helm list' and 'helm get values' answer
+//	<context>/migration-job                the migration Job 'helm upgrade --install' creates (default: complete)
 //	deployed-chart, deployed-chart-path    the chart 'helm upgrade' was handed last, and its path
 //
 // A call without the context of a cluster finds nothing and fails, so every
@@ -100,6 +101,7 @@ case "$tool" in
     shift 2
     namespace=_
     if [ "$1" = -n ]; then namespace=$2; shift 2; fi
+    if [ "$1" = delete ]; then rm -f "$root/$namespace/$2/$3"; exit; fi
     [ "$1" = get ] || exit 0
     if [ "$2" = --raw ]; then cat "$root/raw$3"; exit; fi
     resource=$2; name=$3
@@ -109,6 +111,8 @@ case "$tool" in
       case "$*" in *"-o json") cat "$file" ;; *) echo "$resource/$name" ;; esac
     elif [ "$name" = _list ]; then
       echo '{"items":[]}'
+    elif [ "${*%--ignore-not-found -o json}" != "$*" ]; then
+      exit 0
     else
       echo "Error from server (NotFound): $resource \"$name\" not found" >&2; exit 1
     fi ;;
@@ -117,7 +121,10 @@ case "$tool" in
     case "$1 $2" in
       "list "*) cat "$root/helm-list" 2>/dev/null || echo '[]' ;;
       "get values") cat "$root/helm-values" ;;
-      "upgrade --install") cp "$4" "$STUB_CLUSTER/deployed-chart"; echo "$4" > "$STUB_CLUSTER/deployed-chart-path" ;;
+      "upgrade --install")
+        cp "$4" "$STUB_CLUSTER/deployed-chart"; echo "$4" > "$STUB_CLUSTER/deployed-chart-path"
+        job="$root/$6/jobs.batch/$3-runtime-migration"; mkdir -p "$(dirname "$job")"
+        cat "$root/migration-job" > "$job" 2>/dev/null || echo '{"status":{"conditions":[{"type":"Complete","status":"True"}]}}' > "$job" ;;
       "upgrade "*) cp "$3" "$STUB_CLUSTER/deployed-chart"; echo "$3" > "$STUB_CLUSTER/deployed-chart-path" ;;
     esac ;;
 esac

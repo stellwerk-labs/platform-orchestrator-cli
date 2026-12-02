@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/pkg/errors"
@@ -26,8 +27,10 @@ const (
 	pluginApplyCheckerTokenFlag  = "checker-token-out"
 
 	// How long the two Helm phases may take, as the plugin charts document.
-	pluginMigrationTimeout = "15m"
+	pluginMigrationTimeout = 15 * time.Minute
 	pluginRolloutTimeout   = "10m"
+	// How often the migration Job is read while it runs.
+	pluginMigrationPoll = 5 * time.Second
 )
 
 // licenceRequest is what the operator sends to get the plugin licensed.
@@ -48,7 +51,8 @@ var ApplyPluginInstallation = &cobra.Command{
   2. create the installation (Core assigns the installation UUID),
   3. create the installation's identities in IAM and record them,
   4. write the site values with the installation UUID to --` + pluginApplyValuesOutFlag + `: later 'helm upgrade's need them too,
-  5. migrate: 'helm upgrade --install' with runtime.migration.enabled=true, then wait for the migration Job,
+  5. migrate: 'helm upgrade --install' with runtime.migration.enabled=true, then wait until the migration Job
+     completes or fails; a failed Job, or one of other values, is deleted first and the phase runs again,
   6. start the runtime: 'helm upgrade' with the site values, then wait for the rollout,
   7. activate the installation.
 
@@ -417,14 +421,97 @@ func (a *pluginApply) migrate() (string, error) {
 		// The runtime phase removed the Job: there is nothing to wait for.
 		return fmt.Sprintf("release %s is past its migration", a.plan.Release), nil
 	}
-	if !sameValues(deployed, migrating) {
+	job, err := a.migrationJobState()
+	if err != nil {
+		return "", err
+	}
+	// Helm can neither rerun a failed Job nor change the template of an
+	// existing one. The Job is the plan's own, named exactly, in the plan's
+	// namespace: it is deleted and the phase runs again.
+	rerun := job == nil || job.failed || !sameValues(deployed, migrating)
+	if job != nil && rerun {
+		infoMessageF("Deleting job/%s (%s) to run the migration again.", a.migrationJob(), job)
+		if _, err := a.site.kubectl("-n", a.plan.Namespace, "delete", "jobs.batch", a.migrationJob()); err != nil {
+			return "", err
+		}
+	}
+	if rerun {
 		if _, err := a.site.helm("upgrade", "--install", a.plan.Release, a.chartFile, "-n", a.plan.Namespace, "-f", a.valuesFile, "--set", "runtime.migration.enabled=true"); err != nil {
 			return "", err
 		}
 	}
+	return "", a.awaitMigration()
+}
+
+// jobState is what the conditions of a Job say.
+type jobState struct {
+	complete, failed bool
+	reason           string
+}
+
+func (j jobState) String() string {
+	switch {
+	case j.complete:
+		return "complete"
+	case j.failed:
+		return "failed: " + j.reason
+	}
+	return "running"
+}
+
+// migrationJobState reads the migration Job, nil while there is none.
+func (a *pluginApply) migrationJobState() (*jobState, error) {
+	out, err := a.site.kubectl("-n", a.plan.Namespace, "get", "jobs.batch", a.migrationJob(), "--ignore-not-found", "-o", "json")
+	if err != nil || strings.TrimSpace(out) == "" {
+		return nil, err
+	}
+	var job struct {
+		Status struct {
+			Conditions []struct {
+				Type, Status, Reason, Message string
+			} `json:"conditions"`
+		} `json:"status"`
+	}
+	if err := json.Unmarshal([]byte(out), &job); err != nil {
+		return nil, errors.Wrapf(err, "kubectl answered no JSON for job/%s", a.migrationJob())
+	}
+	state := &jobState{}
+	for _, condition := range job.Status.Conditions {
+		if condition.Status != "True" {
+			continue
+		}
+		switch condition.Type {
+		case "Complete":
+			state.complete = true
+		case "Failed":
+			state.failed, state.reason = true, condition.Reason+": "+condition.Message
+		}
+	}
+	return state, nil
+}
+
+// awaitMigration waits until the migration Job completes or fails.
+func (a *pluginApply) awaitMigration() error {
 	infoMessageF("Waiting up to %s for job/%s.", pluginMigrationTimeout, a.migrationJob())
-	_, err = a.site.kubectl("-n", a.plan.Namespace, "wait", "--for=condition=complete", "job/"+a.migrationJob(), "--timeout="+pluginMigrationTimeout)
-	return "", err
+	deadline := time.Now().Add(pluginMigrationTimeout)
+	for {
+		job, err := a.migrationJobState()
+		switch {
+		case err != nil:
+			return err
+		case job != nil && job.complete:
+			return nil
+		case job != nil && job.failed:
+			return errors.Errorf("job/%s failed (%s); the next run deletes it and migrates again", a.migrationJob(), job.reason)
+		case time.Now().After(deadline):
+			return errors.Errorf("job/%s did not finish within %s", a.migrationJob(), pluginMigrationTimeout)
+		}
+		select {
+		case <-a.cmd.Context().Done():
+			return a.cmd.Context().Err()
+		case <-time.After(pluginMigrationPoll):
+		}
+	}
 }
 
 // startRuntime runs the second Helm phase. The rollout is waited for even
