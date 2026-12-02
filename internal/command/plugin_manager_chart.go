@@ -82,8 +82,15 @@ func pluginChartReference(arg string) (string, error) {
 }
 
 // loadPluginChart reads the chart archive at a recorded reference once and
-// refuses one that does not follow the plugin chart contract.
+// refuses one that does not follow the plugin chart contract. A reference
+// plan would not record, such as an OCI tag or a relative path, is refused
+// before anything is read.
 func loadPluginChart(ctx context.Context, reference string) (pluginChart, error) {
+	if recorded, err := pluginChartReference(reference); err != nil {
+		return pluginChart{}, err
+	} else if recorded != reference {
+		return pluginChart{}, errors.Errorf("chart reference %s is not the absolute path of a chart archive", reference)
+	}
 	archive, err := readChartArchive(ctx, reference)
 	if err != nil {
 		return pluginChart{}, err

@@ -272,6 +272,66 @@ func TestApplyRefusesAPlanForAnotherCoreOrCluster(t *testing.T) {
 	require.NoFileExists(t, s.values)
 }
 
+func TestApplyRefusesAPlanItCannotCarryOutAsWritten(t *testing.T) {
+	s := planSample(t, false)
+	original := readTestFile(t, s.plan)
+	at := func(plan map[string]any, path ...string) map[string]any {
+		for _, key := range path {
+			plan = plan[key].(map[string]any)
+		}
+		return plan
+	}
+	for name, test := range map[string]struct {
+		appended string
+		edit     func(plan map[string]any)
+		want     string
+	}{
+		"a duplicate key": {appended: "namespace: kube-system\n", want: `key "namespace" already set in map`},
+		"an unknown key":  {appended: "namespaec: kube-system\n", want: `unknown field "namespaec"`},
+		"a release outside the plan's directory": {edit: func(plan map[string]any) { plan["release"] = "../../sample" },
+			want: `release "../../sample" is not a DNS label of at most 45 characters that starts with a letter, which <release>-runtime-migration needs (--release)`},
+		"a release too long for the migration Job": {edit: func(plan map[string]any) { plan["release"] = strings.Repeat("s", 46) }, want: "is not a DNS label of at most 45 characters"},
+		"a namespace that is no DNS label":         {edit: func(plan map[string]any) { plan["namespace"] = "Plugins" }, want: `namespace "Plugins" is not a DNS label`},
+		"a chart reference that is not pinned": {edit: func(plan map[string]any) {
+			at(plan, "chart")["reference"] = "oci://registry.example.test/charts/sample-plugin:1.2.3"
+		},
+			want: "chart reference oci://registry.example.test/charts/sample-plugin:1.2.3 is not pinned by digest"},
+		"a relative chart path": {edit: func(plan map[string]any) { at(plan, "chart")["reference"] = "sample-plugin-1.2.3-rc.1.tgz" },
+			want: "chart reference sample-plugin-1.2.3-rc.1.tgz is not the absolute path of a chart archive"},
+		"an admission checker that is no UUID": {edit: func(plan map[string]any) { at(plan, "identities")["admissionCheckerId"] = "checker" },
+			want: `identities.admissionCheckerId "checker" is not a UUID`},
+		"a Secret name that is no DNS name": {edit: func(plan map[string]any) {
+			at(plan, "siteValues", "runtime", "images")["pullSecrets"] = []any{map[string]any{"name": "registry credentials"}}
+		}, want: `siteValues name the Secret or issuer "registry credentials", which is not a DNS name`},
+		"an edited namespace": {edit: func(plan map[string]any) { plan["namespace"] = "other-plugins" },
+			want: "backendUrl or identities.serviceAccount does not derive from release and namespace: plan again instead of editing release or namespace"},
+		"an edited ServiceAccount": {edit: func(plan map[string]any) { at(plan, "identities")["serviceAccount"] = "default" },
+			want: "backendUrl or identities.serviceAccount does not derive from release and namespace"},
+		"an edited licence trust": {edit: func(plan map[string]any) { at(plan, "licenceTrust")["source"] = "package" },
+			want: "chart, plugin, licenceTrust or identities.audience is not what the chart says"},
+		"an edited plugin": {edit: func(plan map[string]any) { at(plan, "plugin")["hasPluginManifest"] = true },
+			want: "chart, plugin, licenceTrust or identities.audience is not what the chart says"},
+		"site values that switch the migration": {edit: func(plan map[string]any) {
+			at(plan, "siteValues", "runtime")["migration"] = map[string]any{"enabled": true}
+		},
+			want: "siteValues set runtime.migration.enabled, which apply owns"},
+		"site values that rename the workload": {edit: func(plan map[string]any) { at(plan, "siteValues", "runtime")["nameOverride"] = "rollouts" },
+			want: "siteValues set runtime.nameOverride, which apply owns"},
+	} {
+		require.NoError(t, os.WriteFile(s.plan, []byte(original+test.appended), 0o600))
+		if test.edit != nil {
+			s.editPlan(test.edit)
+		}
+		_, _, err := s.apply()
+		require.ErrorContains(t, err, test.want, name)
+	}
+	require.Empty(t, s.fixture.requestLines(), "Core was never asked")
+	require.NoFileExists(t, s.values)
+
+	_, _, err := pmPlan(t, s.ctx, s.chart, "--"+pluginPlanKubeContextFlag, stubContext, "--"+pluginPlanReleaseFlag, "Sample-Plugin")
+	require.ErrorContains(t, err, `the plan is invalid: release "Sample-Plugin" is not a DNS label`, "plan validates before it writes")
+}
+
 func TestApplyRunsTheChecksAgainAndRefusesWhileOneFails(t *testing.T) {
 	s := planSample(t, false)
 	s.cluster.remove(stubSecrets + pluginCoreAPICASecret)
@@ -284,8 +344,8 @@ func TestApplyRunsTheChecksAgainAndRefusesWhileOneFails(t *testing.T) {
 	require.Empty(t, s.stepCalls(), "only the kubeconfig was read besides the checks")
 
 	_, _, err = s.apply("--"+pluginApplySkipCheckFlag, "cloudnative-pg")
-	require.ErrorContains(t, err, "unknown check 'cloudnative-pg': the checks are chart, namespace, pull-secret, gateway-public-key, core-api-ca, cert-manager-crd, cloudnative-pg-crd, plugin-ca-issuer, ui-issuer, gateway-class, release, installation")
-	for _, check := range []string{checkChart, checkRelease, checkInstallation} {
+	require.ErrorContains(t, err, "unknown check 'cloudnative-pg': the checks are namespace, pull-secret, gateway-public-key, core-api-ca, cert-manager-crd, cloudnative-pg-crd, plugin-ca-issuer, ui-issuer, gateway-class, release, installation")
+	for _, check := range []string{checkRelease, checkInstallation} {
 		_, _, err = s.apply("--"+pluginApplySkipCheckFlag, check)
 		require.EqualError(t, err, "check "+check+" cannot be skipped: apply would act on something the plan does not describe")
 	}
@@ -323,11 +383,10 @@ func TestApplyRefusesAChartThatChangedSinceThePlan(t *testing.T) {
 	// A template changed: nothing the contract reads, everything Helm deploys.
 	require.NoError(t, os.Rename(archiveSampleChart(t, map[string]string{"templates/job.yaml": "kind: Job\n"}), s.chart))
 
-	_, stderr, err := s.apply()
-	require.ErrorContains(t, err, "fix the failed checks (chart)")
-	require.Contains(t, stderr, "Check chart failed: "+s.chart+" is not the chart archive the plan was written for: its SHA-256 is "+fileSHA256(t, s.chart)+", not "+planned+"; plan again\n")
-	require.Empty(t, s.fixture.writes())
-	require.Empty(t, s.stepCalls())
+	_, _, err := s.apply()
+	require.EqualError(t, err, s.chart+" is not the chart archive the plan was written for: its SHA-256 is "+fileSHA256(t, s.chart)+", not "+planned+"; plan again")
+	require.Empty(t, s.fixture.requestLines(), "Core was not asked")
+	require.Equal(t, []string{kubectlClusterUID}, s.cluster.calls(), "only the cluster's identity was read")
 }
 
 func TestApplyRegistersThePluginManifestThePlanNames(t *testing.T) {

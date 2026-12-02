@@ -3,7 +3,6 @@ package command
 import (
 	"cmp"
 	"encoding/json"
-	"fmt"
 	"os"
 	"slices"
 	"strings"
@@ -146,13 +145,15 @@ The admission checker is the one an installation of this Core already records. W
 of the Core: the checker is left empty and 'apply' stops before it creates identities.
 
 Preflight checks are recorded with the plan, passed or failed:
-` + checkPluginManager + `, ` + checkChart + `, ` + checkNamespace + `, ` + checkPullSecret + `, ` + checkGatewayPublicKey + `, ` + checkCoreAPICA + `, ` + checkCertManager + `, ` + checkCloudNativePG + `,
+` + checkPluginManager + `, ` + checkNamespace + `, ` + checkPullSecret + `, ` + checkGatewayPublicKey + `, ` + checkCoreAPICA + `, ` + checkCertManager + `, ` + checkCloudNativePG + `,
 ` + checkPluginCAIssuer + `, ` + checkUIIssuer + `, ` + checkGatewayClass + `, ` + checkRelease + ` (no release of another chart has the release name) and
 ` + checkInstallation + `. A failed check does not stop the plan: fix it and apply, which runs the checks again.
 
-Nothing in Core or in the cluster changes, and the plan contains no secret. Edit its siteValues freely before
+Nothing in Core or in the cluster changes, and the plan contains no secret. Edit its siteValues before
 applying, for example to add runtime.hostAliases: 'apply' passes them to Helm as they are and only adds the
-installation UUID.`,
+installation UUID. They may not set what apply sets or the plan derives from the chart ('apply --help' lists it), and
+release, namespace and the fields derived from the chart are not to be edited: plan again instead. The plan is
+validated before it is written, and 'apply' refuses a plan that fails the same validation.`,
 	Example: `  # Plan the installation of a chart from the registry and review it.
   octl plugin-manager plan oci://registry.example.com/charts/drift-detection@sha256:<digest> \
     --ui-host drift.plugins.example.com --plugin-ca-issuer plugin-ca --plan-out drift-plan.yaml
@@ -183,6 +184,9 @@ installation UUID.`,
 		if err != nil {
 			return err
 		}
+		if err := plan.validate(chart); err != nil {
+			return err
+		}
 
 		w, unreadable := newPluginManagerWriter(cmd)
 		var installations []cp.PluginInstallation
@@ -190,7 +194,7 @@ installation UUID.`,
 			installations = w.installations
 			plan.Identities.AdmissionCheckerID = recordedAdmissionChecker(installations)
 		}
-		if plan.Checks, err = planChecks(site, plan, chart, installations, unreadable); err != nil {
+		if plan.Checks, err = planChecks(site, plan, installations, unreadable); err != nil {
 			return err
 		}
 		if err := writeInstallPlan(cmd, plan); err != nil {
@@ -221,8 +225,8 @@ installation UUID.`,
 // planChecks are the checks plan records: whether the Plugin Manager
 // answers, the site checks and what apply would do with the installation.
 // unreadable is why the Plugin Manager could not be read, if it could not.
-func planChecks(site pluginSite, plan installPlan, chart pluginChart, installations []cp.PluginInstallation, unreadable error) ([]planCheck, error) {
-	checks, err := siteChecks(site, plan, chart)
+func planChecks(site pluginSite, plan installPlan, installations []cp.PluginInstallation, unreadable error) ([]planCheck, error) {
+	checks, err := siteChecks(site, plan)
 	if err != nil {
 		return nil, err
 	}
@@ -254,8 +258,8 @@ func newInstallPlan(cmd *cobra.Command, site pluginSite, reference string, chart
 		Chart:   planChart{Reference: reference, Name: chart.name, Version: chart.version, SHA256: chart.archiveSHA256},
 		Plugin:  chart.plannedPlugin(),
 		Release: release, Namespace: namespace,
-		BackendURL:   fmt.Sprintf("https://%s-%s.%s.svc:%d", release, pluginChartRuntimeAlias, namespace, chart.port),
-		Identities:   planIdentities{ServiceAccount: release + "-" + pluginChartRuntimeAlias, Audience: chart.audience},
+		BackendURL:   pluginBackendURL(release, namespace, chart.port),
+		Identities:   planIdentities{ServiceAccount: pluginWorkloadName(release), Audience: chart.audience},
 		LicenceTrust: planLicenceTrustOf(chart.licenceTrust),
 	}
 	var err error

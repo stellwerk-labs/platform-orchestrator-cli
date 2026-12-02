@@ -17,7 +17,6 @@ const (
 	pluginCoreAPICASecret        = "core-api-ca-v1" // #nosec G101 -- the name of a Secret with a public CA bundle
 
 	checkPluginManager    = "plugin-manager"
-	checkChart            = "chart"
 	checkRelease          = "release"
 	checkNamespace        = "namespace"
 	checkPullSecret       = "pull-secret"
@@ -32,9 +31,8 @@ const (
 )
 
 // unskippableChecks guard against apply acting on something the plan does not
-// describe: another chart, another chart's release, an installation it
-// cannot continue.
-var unskippableChecks = []string{checkChart, checkRelease, checkInstallation}
+// describe: another chart's release, an installation it cannot continue.
+var unskippableChecks = []string{checkRelease, checkInstallation}
 
 type planCheck struct {
 	Name   string `json:"name"`
@@ -65,6 +63,35 @@ type siteObjects struct {
 	} `json:"runtime"`
 }
 
+func siteObjectsOf(values map[string]any) (siteObjects, error) {
+	var objects siteObjects
+	if raw, err := json.Marshal(values); err != nil {
+		return siteObjects{}, errors.Wrap(err, "invalid siteValues")
+	} else if err := json.Unmarshal(raw, &objects); err != nil {
+		return siteObjects{}, errors.Wrap(err, "siteValues do not have the shape of the chart's site values")
+	}
+	return objects, nil
+}
+
+func (o siteObjects) pullSecrets() []string {
+	var names []string
+	for _, secret := range o.Runtime.Images.PullSecrets {
+		names = append(names, secret.Name)
+	}
+	return names
+}
+
+// names are the Secrets and issuers the site values name.
+func (o siteObjects) names() []string {
+	var names []string
+	for _, name := range append(o.pullSecrets(), o.BackendTLS.IssuerRef.Name, o.Runtime.UI.Gateway.IssuerName) {
+		if name != "" {
+			names = append(names, name)
+		}
+	}
+	return names
+}
+
 // plannedInstallation finds the installation of the plan's plugin that apply
 // continues. An installation the plan does not describe is an error: it
 // needs an upgrade or an operator's decision, not an install.
@@ -81,18 +108,12 @@ func plannedInstallation(installations []cp.PluginInstallation, plan installPlan
 	return nil, nil
 }
 
-// siteChecks runs the preflight checks of the chart and the cluster, which
-// plan and apply both run.
-func siteChecks(site pluginSite, plan installPlan, chart pluginChart) ([]planCheck, error) {
-	var objects siteObjects
-	if raw, err := json.Marshal(plan.SiteValues); err != nil {
-		return nil, errors.Wrap(err, "invalid siteValues")
-	} else if err := json.Unmarshal(raw, &objects); err != nil {
-		return nil, errors.Wrap(err, "siteValues do not have the shape of the chart's site values")
-	}
-	var pullSecrets []string
-	for _, secret := range objects.Runtime.Images.PullSecrets {
-		pullSecrets = append(pullSecrets, secret.Name)
+// siteChecks runs the preflight checks of the cluster, which plan and apply
+// both run.
+func siteChecks(site pluginSite, plan installPlan) ([]planCheck, error) {
+	objects, err := siteObjectsOf(plan.SiteValues)
+	if err != nil {
+		return nil, err
 	}
 	// exist checks that every named object exists, in the plugin namespace
 	// unless the resource is cluster-wide. Site values may name none.
@@ -118,9 +139,8 @@ func siteChecks(site pluginSite, plan installPlan, chart pluginChart) ([]planChe
 	}
 	const crds = "customresourcedefinitions.apiextensions.k8s.io"
 	return []planCheck{
-		chartCheck(plan, chart),
 		exist(checkNamespace, "", "namespaces", plan.Namespace),
-		exist(checkPullSecret, plan.Namespace, "secrets", pullSecrets...),
+		exist(checkPullSecret, plan.Namespace, "secrets", objects.pullSecrets()...),
 		exist(checkGatewayPublicKey, plan.Namespace, "secrets", pluginGatewayPublicKeySecret),
 		exist(checkCoreAPICA, plan.Namespace, "secrets", pluginCoreAPICASecret),
 		exist(checkCertManager, "", crds, "certificates.cert-manager.io"),
@@ -137,24 +157,6 @@ func pluginManagerCheck(unreadable error) planCheck {
 		return planCheck{Name: checkPluginManager, Detail: unreadable.Error()}
 	}
 	return planCheck{Name: checkPluginManager, OK: true, Detail: "the Plugin Manager answers and the plugin host is on"}
-}
-
-// chartCheck holds the chart against the plan: a local chart can change
-// after the plan was written.
-func chartCheck(plan installPlan, chart pluginChart) planCheck {
-	if plan.Chart.SHA256 != chart.archiveSHA256 {
-		return planCheck{Name: checkChart, Detail: fmt.Sprintf("%s is not the chart archive the plan was written for: its SHA-256 is %s, not %s; plan again",
-			plan.Chart.Reference, chart.archiveSHA256, plan.Chart.SHA256)}
-	}
-	if plan.Chart.Name != chart.name || plan.Chart.Version != chart.version || plan.Plugin != chart.plannedPlugin() {
-		pluginManifest := "no plugin manifest"
-		if chart.pluginManifest != nil {
-			pluginManifest = "its plugin manifest"
-		}
-		return planCheck{Name: checkChart, Detail: fmt.Sprintf("%s is now %s %s with package %s and %s, not what the plan was written for; plan again",
-			plan.Chart.Reference, chart.name, chart.version, chart.manifestSHA256, pluginManifest)}
-	}
-	return planCheck{Name: checkChart, OK: true, Detail: fmt.Sprintf("%s %s follows the plugin chart contract", chart.name, chart.version)}
 }
 
 // releaseCheck refuses a Helm release of another chart under the plan's

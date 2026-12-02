@@ -371,7 +371,6 @@ func TestPlanDescribesTheInstallationFromTheChartAndTheCluster(t *testing.T) {
 		},
 		Checks: []planCheck{
 			ok(checkPluginManager, "the Plugin Manager answers and the plugin host is on"),
-			ok(checkChart, "sample-plugin 1.2.3-rc.1 follows the plugin chart contract"),
 			ok(checkNamespace, "namespaces stellwerk-plugins"),
 			ok(checkPullSecret, "secrets sample-plugin-images"),
 			ok(checkGatewayPublicKey, "secrets plugin-gateway-public-key-v1"),
@@ -646,7 +645,6 @@ func TestPlanRecordsFailedChecksAndStillWritesThePlan(t *testing.T) {
 	require.Equal(t, planCheck{Name: checkPluginManager, Detail: "failed to read the Plugin Manager (plugin_host_disabled): The plugin host is disabled on this Control Plane. Enable the plugin host of this Control Plane first"},
 		planCheckNamed(t, plan, checkPluginManager))
 	require.Equal(t, planCheck{Name: checkInstallation, Detail: "unknown: the Plugin Manager could not be read"}, planCheckNamed(t, plan, checkInstallation))
-	require.True(t, planCheckNamed(t, plan, checkChart).OK)
 	require.Empty(t, plan.Identities.AdmissionCheckerID)
 	require.Contains(t, stderr, "The Plugin Manager could not be read, so the plan names no admission checker. 'apply' reuses the one Core records then.\n")
 }

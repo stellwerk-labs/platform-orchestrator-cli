@@ -60,8 +60,17 @@ The command refuses a plan written for another Core API URL or another cluster: 
 cluster's kube-system namespace next to the kube context, and a context of the same name that reaches another cluster
 is refused before anything else. It passes the plan's context to every kubectl and helm call and never uses the
 current context. It runs the plan's preflight checks again and refuses while one fails; --` + pluginApplySkipCheckFlag + `
-accepts a named failure, for example ` + checkCloudNativePG + ` with an external database. The checks ` + checkChart + `, ` + checkRelease + ` and
+accepts a named failure, for example ` + checkCloudNativePG + ` with an external database. The checks ` + checkRelease + ` and
 ` + checkInstallation + ` cannot be skipped.
+
+Before the checks it reads the plan strictly (an unknown or duplicate key refuses it), refuses a chart archive whose
+SHA-256 is not the plan's, and validates the plan as 'plan' does before writing it: release and namespace must be
+names Helm and Kubernetes accept, the fields derived from the chart, the release and the namespace must still derive
+from them, and siteValues must not set the values apply sets or plan derives fields from:
+
+  ` + strings.Join(pluginOwnedValues, "\n  ") + `
+
+Plan again rather than edit these fields.
 
 When the plan names no admission checker and Core records none, this is the first plugin of the Core. The command then
 stops before it creates identities: the checker's token is shown once and has to be configured in the Data Plane.
@@ -141,10 +150,16 @@ func newPluginApply(cmd *cobra.Command, planFile string) (*pluginApply, error) {
 	if a.chart, err = loadPluginChart(cmd.Context(), plan.Chart.Reference); err != nil {
 		return nil, err
 	}
+	if a.chart.archiveSHA256 != plan.Chart.SHA256 {
+		return nil, errors.Errorf("%s is not the chart archive the plan was written for: its SHA-256 is %s, not %s; plan again", plan.Chart.Reference, a.chart.archiveSHA256, plan.Chart.SHA256)
+	}
+	if err := plan.validate(a.chart); err != nil {
+		return nil, err
+	}
 	if a.w, err = newPluginManagerWriter(cmd); err != nil {
 		return nil, err
 	}
-	checks, err := siteChecks(a.site, plan, a.chart)
+	checks, err := siteChecks(a.site, plan)
 	if err != nil {
 		return nil, err
 	}
@@ -188,8 +203,8 @@ func readInstallPlan(path string) (installPlan, error) {
 		return installPlan{}, errors.Wrap(err, "failed to read the plan")
 	}
 	var plan installPlan
-	if err := yaml.Unmarshal(raw, &plan); err != nil {
-		return installPlan{}, errors.Wrap(err, "the plan is neither YAML nor JSON")
+	if err := yaml.UnmarshalStrict(raw, &plan); err != nil {
+		return installPlan{}, errors.Wrap(err, "the plan is not a plan of this octl (unknown or duplicate keys are refused)")
 	}
 	if plan.SchemaVersion != installPlanSchemaVersion {
 		return installPlan{}, errors.Errorf("the plan has schema version %d, this octl applies version %d; plan again", plan.SchemaVersion, installPlanSchemaVersion)
@@ -261,7 +276,7 @@ func (a *pluginApply) run() error {
 	return nil
 }
 
-func (a *pluginApply) workload() string     { return a.plan.Release + "-" + pluginChartRuntimeAlias }
+func (a *pluginApply) workload() string     { return pluginWorkloadName(a.plan.Release) }
 func (a *pluginApply) migrationJob() string { return a.workload() + "-migration" }
 
 func (a *pluginApply) registerPackage() (string, error) {
