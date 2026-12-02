@@ -422,6 +422,7 @@ func TestApplyAddsThePluginManifestToAPackageRegisteredWithoutIt(t *testing.T) {
 	require.Len(t, s.fixture.packages, 1)
 	require.True(t, s.fixture.packages[0].HasPluginManifest)
 
+	s.helmDeployed(sampleChartVersion, false)
 	s.fixture.clearRequests()
 	_, stderr, err = s.apply()
 	require.NoError(t, err)
@@ -550,7 +551,36 @@ func TestApplyOfAFinishedInstallationChangesNothing(t *testing.T) {
 	require.Contains(t, stderr, "Activate the installation: skipped (the installation is active).\n")
 	require.Empty(t, s.fixture.writes())
 	require.Empty(t, s.fixture.iam.requestLines())
-	require.Equal(t, []string{helmListRelease, helmGetValues, helmListRelease, helmGetValues, kubectlRollout}, s.stepCalls(), "the rollout is still verified")
+	require.Equal(t, []string{helmListRelease, helmGetValues, helmListRelease, helmGetValues, helmListRelease, helmGetValues, kubectlRollout}, s.stepCalls(),
+		"the release is compared with the plan, and the rollout is still verified")
+}
+
+func TestApplyLeavesARunningPluginAlone(t *testing.T) {
+	s := planSample(t, false)
+	_, _, err := s.apply()
+	require.NoError(t, err)
+	id := s.installation().InstallationId.String()
+	refusal := "installation " + id + " of " + samplePlugin + " is active, but release sample-plugin does not run sample-plugin 1.2.3-rc.1 with the plan's values: " +
+		"changing the chart or the values of a running plugin is an upgrade or a configuration change, which is done with Helm as the operations guide describes, not with apply"
+
+	for name, deploy := range map[string]func(){
+		"another chart version": func() { s.helmDeployed("1.2.2", false) },
+		"its migration phase":   func() { s.helmDeployed(sampleChartVersion, true) },
+		"values the plan changed": func() {
+			s.helmDeployed(sampleChartVersion, false)
+			s.editPlan(func(plan map[string]any) {
+				plan["siteValues"].(map[string]any)["runtime"].(map[string]any)["replicaCount"] = 3
+			})
+		},
+	} {
+		deploy()
+		s.cluster.calls()
+		s.fixture.clearRequests()
+		_, _, err := s.apply()
+		require.EqualError(t, err, refusal, name)
+		require.Empty(t, s.fixture.writes(), name)
+		require.NotContains(t, strings.Join(s.cluster.calls(), "\n"), " upgrade ", "%s: Helm does not touch the running plugin", name)
+	}
 }
 
 func TestApplyMigratesAgainWhenTheReleaseDoesNotHoldThePlan(t *testing.T) {
@@ -643,6 +673,7 @@ func TestApplyCreatesTheAdmissionCheckerOnRequestAndKeepsItsTokenInAFile(t *test
 	require.Equal(t, cp.PluginInstallationStateActive, s.installation().State)
 
 	// The next plugin's plan reuses the checker; the flag then creates nothing.
+	s.helmDeployed(sampleChartVersion, false)
 	require.Equal(t, checker, recordedAdmissionChecker([]cp.PluginInstallation{*s.installation()}))
 	_, stderr, err = s.apply(pmCreateChecker, pmCheckerToken, filepath.Join(t.TempDir(), "unused.token"))
 	require.NoError(t, err)

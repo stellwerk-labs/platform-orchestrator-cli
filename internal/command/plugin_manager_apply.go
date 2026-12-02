@@ -57,7 +57,10 @@ var ApplyPluginInstallation = &cobra.Command{
   7. activate the installation.
 
 Every step whose target state already holds is skipped, and each prints one line: done, skipped and why, or failed
-with what to do. After a failure run the same command again: it continues where it stopped. Nothing is kept locally
+with what to do. After a failure run the same command again: it continues where it stopped. An installation that is
+already active is left alone: apply changes nothing while its release runs the plan's chart with the plan's values,
+and refuses otherwise. Upgrading the chart or changing the values of a running plugin is done with Helm, as the
+operations guide describes. Nothing is kept locally
 besides the site values.
 
 The command refuses a plan written for another Core API URL or another cluster: the plan records the UID of the
@@ -174,6 +177,11 @@ func newPluginApply(cmd *cobra.Command, planFile string) (*pluginApply, error) {
 		return nil, err
 	}
 	a.installation = existing
+	if existing != nil && existing.State == cp.PluginInstallationStateActive {
+		if err := a.leaveRunningPlugin(); err != nil {
+			return nil, err
+		}
+	}
 	if a.valuesFile, _ = cmd.Flags().GetString(pluginApplyValuesOutFlag); a.valuesFile == "" {
 		a.valuesFile = filepath.Join(filepath.Dir(planFile), plan.Release+"-site.yaml")
 	}
@@ -181,6 +189,27 @@ func newPluginApply(cmd *cobra.Command, planFile string) (*pluginApply, error) {
 		return nil, err
 	}
 	return a, nil
+}
+
+// leaveRunningPlugin refuses to change an active installation: unless its
+// release runs the plan's chart with the plan's values, apply would run the
+// migration phase again, which can stop the running plugin. An upgrade or a
+// configuration change is done with Helm, as the operations guide says.
+func (a *pluginApply) leaveRunningPlugin() error {
+	values, err := withValue(a.plan.SiteValues, a.installation.InstallationId.String(), pluginChartRuntimeAlias, "installationId")
+	if err != nil {
+		return err
+	}
+	deployed, err := a.deployedValues()
+	if err != nil {
+		return err
+	}
+	if !sameValues(deployed, values) {
+		return errors.Errorf("installation %s of %s is active, but release %s does not run %s %s with the plan's values: changing the chart or the values of a running plugin "+
+			"is an upgrade or a configuration change, which is done with Helm as the operations guide describes, not with apply", a.installation.InstallationId, a.plan.Plugin.ID,
+			a.plan.Release, a.plan.Chart.Name, a.plan.Chart.Version)
+	}
+	return nil
 }
 
 // verifiedChartFile keeps the chart archive apply verified in a private
