@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -221,31 +222,39 @@ dependencies:
 	pluginChartManifestFile: `{"id":"` + samplePlugin + `","version":"` + samplePluginVersion + `"}`,
 }
 
-// writeSampleChart writes the sample chart as a directory. A replacement
-// changes one of its files; an empty one removes it.
+// sampleChartWith returns the files of the sample chart. A replacement
+// changes or adds one of its files; an empty one removes it.
+func sampleChartWith(replace map[string]string) map[string]string {
+	files := maps.Clone(sampleChartFiles)
+	for name, content := range replace {
+		if content == "" {
+			delete(files, name)
+		} else {
+			files[name] = content
+		}
+	}
+	return files
+}
+
+// writeSampleChart writes the sample chart, with replacements, as a directory.
 func writeSampleChart(t *testing.T, replace map[string]string) string {
 	t.Helper()
 	dir := filepath.Join(t.TempDir(), sampleChart)
-	for name, content := range sampleChartFiles {
-		if replacement, replaced := replace[name]; replaced {
-			content = replacement
-		}
-		if content == "" {
-			continue
-		}
+	for name, content := range sampleChartWith(replace) {
 		require.NoError(t, os.MkdirAll(filepath.Dir(filepath.Join(dir, name)), 0o700))
 		require.NoError(t, os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600))
 	}
 	return dir
 }
 
-// archiveSampleChart packs the sample chart the way 'helm package' does.
-func archiveSampleChart(t *testing.T) string {
+// archiveSampleChart packs the sample chart, with replacements, the way
+// 'helm package' does.
+func archiveSampleChart(t *testing.T, replace map[string]string) string {
 	t.Helper()
 	var packed bytes.Buffer
 	zipped := gzip.NewWriter(&packed)
 	archive := tar.NewWriter(zipped)
-	for name, content := range sampleChartFiles {
+	for name, content := range sampleChartWith(replace) {
 		require.NoError(t, archive.WriteHeader(&tar.Header{Name: sampleChart + "/" + name, Mode: 0o600, Size: int64(len(content))}))
 		_, err := archive.Write([]byte(content))
 		require.NoError(t, err)
@@ -355,7 +364,7 @@ func TestPlanDescribesTheInstallationFromTheChartAndTheCluster(t *testing.T) {
 func TestPlanReadsAChartArchiveAndAPinnedOCIReference(t *testing.T) {
 	_, ctx := newPluginManagerServer(t)
 	cluster := newStubCluster(t)
-	archive := archiveSampleChart(t)
+	archive := archiveSampleChart(t, nil)
 
 	fromArchive, _, err := pmPlan(t, ctx, archive)
 	require.NoError(t, err)

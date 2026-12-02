@@ -51,11 +51,18 @@ type plannedSample struct {
 // plugin, Core already has an installation whose admission checker it reuses.
 func planSample(t *testing.T, firstPlugin bool) *plannedSample {
 	t.Helper()
+	return planSampleChart(t, firstPlugin, nil)
+}
+
+// planSampleChart plans the installation of the sample chart with replaced
+// files (see sampleChartWith).
+func planSampleChart(t *testing.T, firstPlugin bool, replace map[string]string) *plannedSample {
+	t.Helper()
 	fixture, ctx := newPluginManagerServer(t)
 	if !firstPlugin {
 		pmOtherInstallation(fixture)
 	}
-	s := &plannedSample{t: t, ctx: ctx, fixture: fixture, cluster: newStubCluster(t), chart: archiveSampleChart(t)}
+	s := &plannedSample{t: t, ctx: ctx, fixture: fixture, cluster: newStubCluster(t), chart: archiveSampleChart(t, replace)}
 	dir := t.TempDir()
 	s.plan, s.values = filepath.Join(dir, "plan.yaml"), filepath.Join(dir, sampleSiteValues)
 	_, _, err := pmPlan(t, ctx, s.chart, "--"+pluginPlanOutFlag, s.plan)
