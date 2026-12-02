@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"encoding/pem"
 	"fmt"
 	"io"
 	"os"
@@ -235,10 +236,14 @@ type licenceTrustDocument struct {
 		ID        string   `json:"id"`
 		PluginIDs []string `json:"plugin_ids"`
 		Keys      []struct {
-			KID string `json:"kid"`
+			KID          string `json:"kid"`
+			PublicKeyPEM string `json:"public_key_pem"`
 			// Unix seconds; ValidUntil 0 is no end.
 			ValidFrom  int64 `json:"valid_from"`
 			ValidUntil int64 `json:"valid_until"`
+			// publicKeySHA256 is the SHA-256 of the public key in DER, the
+			// fingerprint a publisher announces.
+			publicKeySHA256 string
 		} `json:"keys"`
 	} `json:"issuers"`
 }
@@ -293,6 +298,18 @@ func parsePluginChart(reference string, files map[string][]byte) (pluginChart, e
 		} else {
 			require(pluginManifest.PluginID == runtime.Plugin.ID && pluginManifest.PluginVersion == runtime.Plugin.Version,
 				fmt.Sprintf("%s is %s %s, not runtime.plugin.id and .version", pluginChartPluginManifestFile, pluginManifest.PluginID, pluginManifest.PluginVersion))
+			if trust := pluginManifest.Entitlement.Trust; trust != nil {
+				for i := range trust.Issuers {
+					for j := range trust.Issuers[i].Keys {
+						key := &trust.Issuers[i].Keys[j]
+						block, _ := pem.Decode([]byte(key.PublicKeyPEM))
+						require(block != nil, fmt.Sprintf("%s: key %s of issuer %s has no PEM public key", pluginChartPluginManifestFile, key.KID, trust.Issuers[i].ID))
+						if block != nil {
+							key.publicKeySHA256 = fmt.Sprintf("%x", sha256.Sum256(block.Bytes))
+						}
+					}
+				}
+			}
 		}
 	}
 	if len(violations) > 0 {

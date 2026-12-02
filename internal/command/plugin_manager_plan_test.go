@@ -525,6 +525,8 @@ func TestPlanRefusesAChartOutsideTheContract(t *testing.T) {
 			want: "files/plugin-manifest.json is dev.example.other 1.2.3, not runtime.plugin.id and .version"},
 		"plugin manifest of another version": {replace: withPluginManifest(strings.Replace(samplePluginManifest, `"pluginVersion":"`+samplePluginVersion, `"pluginVersion":"1.2.4`, 1)),
 			want: "files/plugin-manifest.json is dev.example.sample 1.2.4, not runtime.plugin.id and .version"},
+		"a licence trust key without a public key": {replace: withPluginManifest(strings.Replace(samplePluginManifest, `"public_key_pem":"-----BEGIN`, `"public_key_pem":"BEGIN`, 1)),
+			want: "files/plugin-manifest.json: key c2FtcGxlLTIwMjY of issuer example has no PEM public key"},
 		"plugin manifest is not JSON": {replace: withPluginManifest("pluginId: " + samplePlugin + "\n"),
 			want: "files/plugin-manifest.json: invalid character 'p' looking for beginning of value"},
 	} {
@@ -553,8 +555,9 @@ func TestPlanShowsTheLicenceTrustOfThePluginManifest(t *testing.T) {
 	require.Equal(t, planPlugin{ID: samplePlugin, Version: samplePluginVersion, ManifestSHA256: digest, HasPluginManifest: true}, plan.Plugin)
 	require.Equal(t, planLicenceTrust{Source: cp.PluginInstallationEntitlementTrustSourcePackage, TrustClass: "production", Issuers: []planTrustIssuer{{
 		ID: "example", PluginIDs: []string{samplePlugin}, Keys: []planTrustKey{
-			{KID: "c2FtcGxlLTIwMjY", ValidFrom: "2026-10-15T00:00:00Z", ValidUntil: "2027-10-15T00:00:00Z"},
-			{KID: "c2FtcGxlLTIwMjc", ValidFrom: "2027-10-15T00:00:00Z"},
+			// The fingerprints openssl prints for the two keys.
+			{KID: "c2FtcGxlLTIwMjY", PublicKeySHA256: "5618acdafe13c84ec8e64c0dc6d7eef2c8c69e73e6a0a49ac88070c31c5f9cf7", ValidFrom: "2026-10-15T00:00:00Z", ValidUntil: "2027-10-15T00:00:00Z"},
+			{KID: "c2FtcGxlLTIwMjc", PublicKeySHA256: "9ff09b4fcacd7332251d335ffc50f16b7d9ebcf9ec67f50140dae39c4a135cf0", ValidFrom: "2027-10-15T00:00:00Z"},
 		},
 	}}}, plan.LicenceTrust)
 	require.Contains(t, stderr, "The package brings licence trust: review licenceTrust in the plan. Once the installation is active, "+

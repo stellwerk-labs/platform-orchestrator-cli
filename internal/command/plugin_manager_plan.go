@@ -100,8 +100,11 @@ type planTrustIssuer struct {
 }
 
 type planTrustKey struct {
-	KID       string `json:"kid"`
-	ValidFrom string `json:"validFrom"`
+	KID string `json:"kid"`
+	// PublicKeySHA256 is the SHA-256 of the public key in DER, to compare
+	// with the fingerprint the publisher announced.
+	PublicKeySHA256 string `json:"publicKeySHA256"`
+	ValidFrom       string `json:"validFrom"`
 	// ValidUntil is empty for a key without end.
 	ValidUntil string `json:"validUntil,omitempty"`
 }
@@ -131,7 +134,8 @@ manifest is files/registration-manifest.json and names runtime.plugin.id and .ve
 A chart may ship the package's plugin manifest as files/plugin-manifest.json: its SHA-256 must then be
 runtime.package.manifestSHA256 and it must name runtime.plugin.id and .version. The plan records that 'apply' registers
 the package with it, and shows the licence trust it brings (entitlement.trust) under licenceTrust for review: per
-issuer the plugins it names and its key IDs with their validity. Core, not octl, verifies that trust and uses it
+issuer the plugins it names and its keys, each with its ID, the SHA-256 of the public key in DER (what
+'openssl pkey -pubin -outform DER | sha256sum' prints, to compare with the publisher's announcement) and its validity. Core, not octl, verifies that trust and uses it
 instead of its operator trust file once the installation is active. Charts of older plugin versions ship no plugin
 manifest: the package then brings no licence trust (licenceTrust.source operator_file) and the operator trust file
 applies.
@@ -306,7 +310,7 @@ func planLicenceTrustOf(trust *licenceTrustDocument) planLicenceTrust {
 	for _, issuer := range trust.Issuers {
 		keys := []planTrustKey{}
 		for _, key := range issuer.Keys {
-			shownKey := planTrustKey{KID: key.KID, ValidFrom: at(key.ValidFrom)}
+			shownKey := planTrustKey{KID: key.KID, PublicKeySHA256: key.publicKeySHA256, ValidFrom: at(key.ValidFrom)}
 			if key.ValidUntil != 0 {
 				shownKey.ValidUntil = at(key.ValidUntil)
 			}
