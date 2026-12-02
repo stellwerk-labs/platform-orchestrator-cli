@@ -67,5 +67,7 @@ command tests also need `make generate` for the ignored CP and IAM mocks. With a
 the intended fail-closed gate, not a bug.
 A mutation that drops the only use of a variable fails compilation and proves
 nothing about the test. Mutate to a compiling wrong value, e.g. `attest && false`.
-The CLI's retrying transport repeats POSTs only on 429 or Retry-After, so a
-hand-over is never repeated behind the operator's back; the CLI must ask for it.
+The CLI's retrying transport repeats a POST without Idempotency-Key only after a
+DNS error (never sent) or on 429 or any Retry-After answer, 503 included. A
+repeated hand-over is safe: the Data Plane converges on Core's answer. Every other
+unknown outcome is repeated by the operator, so the CLI must ask for it.
