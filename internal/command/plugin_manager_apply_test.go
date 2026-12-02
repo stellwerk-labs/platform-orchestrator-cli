@@ -34,7 +34,7 @@ const (
 	helmGetValues     = helmInContext + "get values sample-plugin -n stellwerk-plugins -o json"
 	kubectlGetJob     = kubectlInContext + "-n stellwerk-plugins get jobs.batch sample-plugin-runtime-migration --ignore-not-found -o json"
 	kubectlDeleteJob  = kubectlInContext + "-n stellwerk-plugins delete jobs.batch sample-plugin-runtime-migration"
-	kubectlRollout    = kubectlInContext + "-n stellwerk-plugins rollout status deployment/sample-plugin-runtime --timeout=10m"
+	kubectlRollout    = kubectlInContext + "-n stellwerk-plugins rollout status deployment/sample-plugin-runtime --timeout=10m0s"
 	kubectlClusterUID = kubectlInContext + "get namespaces kube-system -o json"
 	sampleSiteValues  = "sample-plugin-site.yaml"
 )

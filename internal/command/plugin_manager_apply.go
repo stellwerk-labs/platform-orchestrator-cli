@@ -28,7 +28,10 @@ const (
 
 	// How long the two Helm phases may take, as the plugin charts document.
 	pluginMigrationTimeout = 15 * time.Minute
-	pluginRolloutTimeout   = "10m"
+	pluginRolloutTimeout   = 10 * time.Minute
+	// How long a Helm phase may take: Helm waits for the chart's hooks, by
+	// default up to five minutes.
+	pluginHelmPhaseTimeout = 10 * time.Minute
 	// How often the migration Job is read while it runs.
 	pluginMigrationPoll = 5 * time.Second
 )
@@ -465,7 +468,9 @@ func (a *pluginApply) migrate() (string, error) {
 		}
 	}
 	if rerun {
-		if _, err := a.site.helm("upgrade", "--install", a.plan.Release, a.chartFile, "-n", a.plan.Namespace, "-f", a.valuesFile, "--set", "runtime.migration.enabled=true"); err != nil {
+		site, cancel := a.site.within(pluginHelmPhaseTimeout)
+		defer cancel()
+		if _, err := site.helm("upgrade", "--install", a.plan.Release, a.chartFile, "-n", a.plan.Namespace, "-f", a.valuesFile, "--set", "runtime.migration.enabled=true"); err != nil {
 			return "", err
 		}
 	}
@@ -553,11 +558,17 @@ func (a *pluginApply) startRuntime() (string, error) {
 	skipped := ""
 	if sameValues(deployed, a.values) {
 		skipped = fmt.Sprintf("release %s runs %s %s with these values", a.plan.Release, a.plan.Chart.Name, a.plan.Chart.Version)
-	} else if _, err := a.site.helm("upgrade", a.plan.Release, a.chartFile, "-n", a.plan.Namespace, "-f", a.valuesFile); err != nil {
-		return "", err
+	} else {
+		site, cancel := a.site.within(pluginHelmPhaseTimeout)
+		defer cancel()
+		if _, err := site.helm("upgrade", a.plan.Release, a.chartFile, "-n", a.plan.Namespace, "-f", a.valuesFile); err != nil {
+			return "", err
+		}
 	}
 	infoMessageF("Waiting up to %s for deployment/%s.", pluginRolloutTimeout, a.workload())
-	_, err = a.site.kubectl("-n", a.plan.Namespace, "rollout", "status", "deployment/"+a.workload(), "--timeout="+pluginRolloutTimeout)
+	site, cancel := a.site.within(pluginRolloutTimeout + time.Minute)
+	defer cancel()
+	_, err = site.kubectl("-n", a.plan.Namespace, "rollout", "status", "deployment/"+a.workload(), "--timeout="+pluginRolloutTimeout.String())
 	return skipped, err
 }
 

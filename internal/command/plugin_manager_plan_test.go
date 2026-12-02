@@ -14,6 +14,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
@@ -66,6 +67,7 @@ var verifiedChartPath = regexp.MustCompile(`\S*/octl-verified-chart-[0-9]+/chart
 //
 //	calls                                  every call, one per line
 //	fail                                   a call that contains this text fails
+//	hang                                   a call that contains this text does not answer
 //	current-context                        the kubeconfig
 //	chart.tgz                              what 'helm pull' delivers
 //	<context>/<namespace or _>/<resource>/<name>   an object; the content is its JSON
@@ -82,6 +84,9 @@ tool=$(basename "$0")
 echo "$tool $*" >> "$STUB_CLUSTER/calls"
 if [ -e "$STUB_CLUSTER/fail" ]; then
   case "$tool $*" in *"$(cat "$STUB_CLUSTER/fail")"*) echo "error: the stub was told to fail" >&2; exit 1 ;; esac
+fi
+if [ -e "$STUB_CLUSTER/hang" ]; then
+  case "$tool $*" in *"$(cat "$STUB_CLUSTER/hang")"*) exec sleep 30 ;; esac
 fi
 case "$tool $1" in
   "kubectl config") cat "$STUB_CLUSTER/$2"; exit ;;
@@ -595,6 +600,17 @@ func TestPlanReadsAChartArchiveAsHelmDoes(t *testing.T) {
 		_, _, err := pmPlan(t, ctx, chart)
 		require.ErrorContains(t, err, test.want, name)
 	}
+}
+
+func TestPlanCutsOffAToolThatDoesNotAnswer(t *testing.T) {
+	_, ctx := newPluginManagerServer(t)
+	newStubCluster(t).write("hang", "get --raw")
+	bound := pluginToolTimeout
+	pluginToolTimeout = 100 * time.Millisecond
+	t.Cleanup(func() { pluginToolTimeout = bound })
+
+	_, _, err := pmPlan(t, ctx, archiveSampleChart(t, nil))
+	require.ErrorContains(t, err, kubectlInContext+"get --raw /.well-known/openid-configuration: context deadline exceeded")
 }
 
 func TestPlanRequiresWhatItCannotDiscoverSafely(t *testing.T) {

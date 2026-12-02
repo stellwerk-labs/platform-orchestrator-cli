@@ -7,9 +7,14 @@ import (
 	"os/exec"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/pkg/errors"
 )
+
+// pluginToolTimeout bounds every kubectl and helm call that brings no bound
+// of its own. It is a variable so that a test need not wait that long.
+var pluginToolTimeout = 2 * time.Minute
 
 // toolResult is what an external program left behind.
 type toolResult struct {
@@ -22,10 +27,20 @@ type toolResult struct {
 // cluster access with them. Arguments must never carry a secret: every user
 // of the machine can read them.
 func runTool(ctx context.Context, name string, args ...string) (toolResult, error) {
+	if _, bounded := ctx.Deadline(); !bounded {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, pluginToolTimeout)
+		defer cancel()
+	}
 	var stdout, stderr bytes.Buffer
 	cmd := exec.CommandContext(ctx, name, args...) //nolint:gosec // G204: kubectl or helm with arguments built from the operator's own plan
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	// A program that is cut off may leave children that hold its output.
+	cmd.WaitDelay = time.Second
 	err := cmd.Run()
+	if ctx.Err() != nil {
+		return toolResult{}, errors.Wrapf(ctx.Err(), "%s %s", name, strings.Join(args, " "))
+	}
 	result := toolResult{stdout: stdout.String(), stderr: stderr.String()}
 	var exit *exec.ExitError
 	if errors.As(err, &exit) {
@@ -59,6 +74,12 @@ type pluginSite struct {
 
 func (c pluginSite) kubectl(args ...string) (string, error) {
 	return toolOutput(c.ctx, "kubectl", append([]string{"--context", c.kubeContext}, args...)...)
+}
+
+// within returns the site for a call that may take up to d.
+func (c pluginSite) within(d time.Duration) (pluginSite, context.CancelFunc) {
+	ctx, cancel := context.WithTimeout(c.ctx, d)
+	return pluginSite{ctx: ctx, kubeContext: c.kubeContext}, cancel
 }
 
 func (c pluginSite) helm(args ...string) (string, error) {
