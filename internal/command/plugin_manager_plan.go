@@ -67,6 +67,9 @@ type planChart struct {
 	Reference string `json:"reference"`
 	Name      string `json:"name"`
 	Version   string `json:"version"`
+	// SHA256 is the SHA-256 of the chart archive: apply deploys these bytes
+	// and no other.
+	SHA256 string `json:"sha256"`
 }
 
 type planPlugin struct {
@@ -119,11 +122,12 @@ var PlanPluginInstallation = &cobra.Command{
 	Short: "Propose the installation of a plugin chart as a plan file to review; changes nothing",
 	Long: `Propose the installation of a plugin chart as a plan to review and hand to 'apply'.
 
-<chart> is an OCI reference pinned by digest (oci://...@sha256:...), a chart archive (.tgz) or an unpacked chart
-directory. The chart must follow the plugin chart contract: its name is the default release name, its runtime
+<chart> is an OCI reference pinned by digest (oci://...@sha256:...) or a chart archive (.tgz), not a chart directory:
+the plan records the SHA-256 of the archive, and 'apply' deploys exactly those bytes. The chart must follow the plugin
+chart contract: its name is the default release name, its runtime
 dependency has the alias "runtime", values.yaml sets runtime.plugin.id, .version and .port,
 runtime.package.manifestSHA256, runtime.workloadIdentity.audience and runtime.ui.enabled, and the registration
-manifest is files/registration-manifest.json.
+manifest is files/registration-manifest.json and names runtime.plugin.id and .version as its id and version.
 
 A chart may ship the package's plugin manifest as files/plugin-manifest.json: its SHA-256 must then be
 runtime.package.manifestSHA256 and it must name runtime.plugin.id and .version. The plan records that 'apply' registers
@@ -247,7 +251,7 @@ func newInstallPlan(cmd *cobra.Command, site pluginSite, reference string, chart
 	release, namespace := cmp.Or(flag(pluginPlanReleaseFlag), chart.name), flag(pluginPlanNamespaceFlag)
 	plan := installPlan{
 		SchemaVersion: installPlanSchemaVersion, CoreAPIURL: MustConfiguration(cmd.Context()).ApiUrl, KubeContext: site.kubeContext,
-		Chart:   planChart{Reference: reference, Name: chart.name, Version: chart.version},
+		Chart:   planChart{Reference: reference, Name: chart.name, Version: chart.version, SHA256: chart.archiveSHA256},
 		Plugin:  chart.plannedPlugin(),
 		Release: release, Namespace: namespace,
 		BackendURL:   fmt.Sprintf("https://%s-%s.%s.svc:%d", release, pluginChartRuntimeAlias, namespace, chart.port),

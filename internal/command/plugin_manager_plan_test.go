@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -51,10 +52,14 @@ const (
 	sampleBackend       = "https://sample-plugin-runtime.stellwerk-plugins.svc:8443"
 	sampleAudience      = "platform-orchestrator-plugin-workload"
 	samplePullSecret    = sampleChart + "-images"
-	sampleOCIReference  = "oci://registry.example.test/charts/sample-plugin@sha256:" + samplePackage
+	sampleOCIReference  = "oci://registry.example.test/charts/sample-plugin@sha256:6666666666666666666666666666666666666666666666666666666666666666"
 
 	kubectlInContext = "kubectl --context " + stubContext + " "
+
+	stubVerifiedChart = "<verified chart>"
 )
+
+var verifiedChartPath = regexp.MustCompile(`\S*/octl-verified-chart-[0-9]+/chart\.tgz`)
 
 // stubTool is kubectl and helm for tests: a cluster made of files under
 // $STUB_CLUSTER.
@@ -67,6 +72,7 @@ const (
 //	<context>/<namespace or _>/<resource>/_list    what listing the resource answers
 //	<context>/raw/<path>                   what 'kubectl get --raw <path>' answers
 //	<context>/helm-list, helm-values       what 'helm list' and 'helm get values' answer
+//	deployed-chart, deployed-chart-path    the chart 'helm upgrade' was handed last, and its path
 //
 // A call without the context of a cluster finds nothing and fails, so every
 // test also proves that the context is passed.
@@ -111,6 +117,8 @@ case "$tool" in
     case "$1 $2" in
       "list "*) cat "$root/helm-list" 2>/dev/null || echo '[]' ;;
       "get values") cat "$root/helm-values" ;;
+      "upgrade --install") cp "$4" "$STUB_CLUSTER/deployed-chart"; echo "$4" > "$STUB_CLUSTER/deployed-chart-path" ;;
+      "upgrade "*) cp "$3" "$STUB_CLUSTER/deployed-chart"; echo "$3" > "$STUB_CLUSTER/deployed-chart-path" ;;
     esac ;;
 esac
 `
@@ -186,14 +194,15 @@ func (c *stubCluster) failing(call string) {
 	c.write("fail", call)
 }
 
-// calls returns the calls since the last time it was asked.
+// calls returns the calls since the last time it was asked. The private
+// copy of the chart that apply verified is named stubVerifiedChart.
 func (c *stubCluster) calls() []string {
 	c.t.Helper()
 	log := filepath.Join(c.dir, "calls")
 	if _, err := os.Stat(log); os.IsNotExist(err) {
 		return nil
 	}
-	calls := strings.Split(strings.TrimSpace(readTestFile(c.t, log)), "\n")
+	calls := strings.Split(strings.TrimSpace(verifiedChartPath.ReplaceAllString(readTestFile(c.t, log), stubVerifiedChart)), "\n")
 	require.NoError(c.t, os.Remove(log))
 	return calls
 }
@@ -259,32 +268,37 @@ func sampleChartWith(replace map[string]string) map[string]string {
 	return files
 }
 
-// writeSampleChart writes the sample chart, with replacements, as a directory.
-func writeSampleChart(t *testing.T, replace map[string]string) string {
+// archiveSampleChart packs the sample chart, with replacements, the way
+// 'helm package' does: every file in the directory named after the chart.
+func archiveSampleChart(t *testing.T, replace map[string]string) string {
 	t.Helper()
-	dir := filepath.Join(t.TempDir(), sampleChart)
+	var entries [][2]string
 	for name, content := range sampleChartWith(replace) {
-		require.NoError(t, os.MkdirAll(filepath.Dir(filepath.Join(dir, name)), 0o700))
-		require.NoError(t, os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600))
+		entries = append(entries, [2]string{sampleChart + "/" + name, content})
 	}
-	return dir
+	return packChart(t, entries...)
 }
 
-// archiveSampleChart packs the sample chart, with replacements, the way
-// 'helm package' does.
-func archiveSampleChart(t *testing.T, replace map[string]string) string {
+// packChart writes a chart archive of the entries, name and content.
+func packChart(t *testing.T, entries ...[2]string) string {
 	t.Helper()
 	var packed bytes.Buffer
 	zipped := gzip.NewWriter(&packed)
 	archive := tar.NewWriter(zipped)
-	for name, content := range sampleChartWith(replace) {
-		require.NoError(t, archive.WriteHeader(&tar.Header{Name: sampleChart + "/" + name, Mode: 0o600, Size: int64(len(content))}))
-		_, err := archive.Write([]byte(content))
+	for _, entry := range entries {
+		require.NoError(t, archive.WriteHeader(&tar.Header{Name: entry[0], Mode: 0o600, Size: int64(len(entry[1]))}))
+		_, err := archive.Write([]byte(entry[1]))
 		require.NoError(t, err)
 	}
 	require.NoError(t, archive.Close())
 	require.NoError(t, zipped.Close())
 	return writeTestFile(t, sampleChart+"-"+sampleChartVersion+".tgz", packed.String())
+}
+
+// fileSHA256 is the SHA-256 of a file the test wrote, as plan records it.
+func fileSHA256(t *testing.T, path string) string {
+	t.Helper()
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(readTestFile(t, path))))
 }
 
 // pmPlan plans the sample plugin's installation from a chart.
@@ -322,7 +336,7 @@ func TestPlanDescribesTheInstallationFromTheChartAndTheCluster(t *testing.T) {
 	fixture, ctx := newPluginManagerServer(t)
 	cluster := newStubCluster(t)
 	checker := pmOtherInstallation(fixture)
-	chart := writeSampleChart(t, nil)
+	chart := archiveSampleChart(t, nil)
 	file := filepath.Join(t.TempDir(), "plan.yaml")
 
 	stdout, stderr, err := pmRun(ctx, pmTestCmd, pmPlanCmd, chart, "--"+pluginPlanUIHostFlag, stubUIHost, "--"+pluginPlanPluginCAIssuerFlag, stubPluginCA, "--"+pluginPlanOutFlag, file)
@@ -339,7 +353,7 @@ func TestPlanDescribesTheInstallationFromTheChartAndTheCluster(t *testing.T) {
 	ok := func(name, detail string) planCheck { return planCheck{Name: name, OK: true, Detail: detail} }
 	require.Equal(t, installPlan{
 		SchemaVersion: 1, CoreAPIURL: os.Getenv("PO_API_URL"), KubeContext: stubContext, ClusterUID: stubClusterUID,
-		Chart:   planChart{Reference: chart, Name: sampleChart, Version: sampleChartVersion},
+		Chart:   planChart{Reference: chart, Name: sampleChart, Version: sampleChartVersion, SHA256: fileSHA256(t, chart)},
 		Plugin:  planPlugin{ID: samplePlugin, Version: samplePluginVersion, ManifestSHA256: samplePackage},
 		Release: sampleChart, Namespace: stubNamespace, BackendURL: sampleBackend, UIOrigin: "https://" + stubUIHost,
 		Identities:   planIdentities{WorkloadIssuer: pmTestIssuer, ServiceAccount: "sample-plugin-runtime", Audience: sampleAudience, AdmissionCheckerID: checker.String()},
@@ -396,7 +410,7 @@ func TestPlanReadsAChartArchiveAndAPinnedOCIReference(t *testing.T) {
 
 	fromArchive, _, err := pmPlan(t, ctx, archive)
 	require.NoError(t, err)
-	require.Equal(t, planChart{Reference: archive, Name: sampleChart, Version: sampleChartVersion}, fromArchive.Chart)
+	require.Equal(t, planChart{Reference: archive, Name: sampleChart, Version: sampleChartVersion, SHA256: fileSHA256(t, archive)}, fromArchive.Chart)
 	require.Equal(t, planPlugin{ID: samplePlugin, Version: samplePluginVersion, ManifestSHA256: samplePackage}, fromArchive.Plugin)
 	cluster.calls()
 
@@ -419,7 +433,7 @@ func TestPlanFlagsOverrideWhatTheClusterSays(t *testing.T) {
 	// The laptop context has only its identity: nothing below is read from the reference cluster.
 	cluster.write(stubLaptopContext+"/"+stubKubeSystem, `{"metadata":{"uid":"laptop-uid"}}`)
 
-	plan, _, err := pmPlan(t, ctx, writeSampleChart(t, nil),
+	plan, _, err := pmPlan(t, ctx, archiveSampleChart(t, nil),
 		"--"+pluginPlanKubeContextFlag, stubLaptopContext, "--"+pluginPlanNamespaceFlag, "plugins", "--"+pluginPlanReleaseFlag, "sample",
 		"--"+pluginPlanPullSecretFlag, "registry-credentials", "--"+pluginManagerWorkloadIssuerFlag, "https://issuer.example.test",
 		"--"+pluginPlanConsoleOriginFlag, "https://console.other.test", "--"+pluginPlanGatewayClassFlag, "cilium", "--"+pluginPlanUIIssuerFlag, "letsencrypt")
@@ -446,7 +460,7 @@ func TestPlanFlagsOverrideWhatTheClusterSays(t *testing.T) {
 
 func TestPlanNamesTheFlagForWhatItCannotDiscover(t *testing.T) {
 	_, ctx := newPluginManagerServer(t)
-	chart := writeSampleChart(t, nil)
+	chart := archiveSampleChart(t, nil)
 	gateway := func(spec string) string {
 		return `{"items":[{"metadata":{"name":"platform-orchestrator-frontend-gateway"},"spec":` + spec + `}]}`
 	}
@@ -491,11 +505,14 @@ func TestPlanRefusesAChartOutsideTheContract(t *testing.T) {
 	}{
 		"no registration manifest": {replace: map[string]string{pluginChartRegistrationManifestFile: ""}, want: "files/registration-manifest.json is missing"},
 		"manifest is not JSON":     {replace: map[string]string{pluginChartRegistrationManifestFile: "id: sample"}, want: "files/registration-manifest.json is not JSON"},
+		"registration manifest of another plugin": {replace: map[string]string{pluginChartRegistrationManifestFile: `{"id":"dev.example.other","version":"` + samplePluginVersion + `"}`},
+			want: "files/registration-manifest.json is dev.example.other 1.2.3, not runtime.plugin.id and .version"},
 		"no runtime alias": {replace: map[string]string{pluginChartMetadataFile: "name: sample-plugin\nversion: 1.2.3\ndependencies:\n- name: native-plugin-runtime\n"},
 			want: "Chart.yaml has no dependency with the alias runtime"},
 		"values of another kind of chart": {replace: map[string]string{pluginChartValuesFile: "replicaCount: 1\nruntime:\n  package:\n    manifestSHA256: abc\n"},
 			want: "values.yaml lacks runtime.plugin.id; values.yaml lacks runtime.plugin.version; values.yaml lacks runtime.plugin.port; " +
-				"values.yaml has no runtime.package.manifestSHA256 of 64 hex characters; values.yaml lacks runtime.workloadIdentity.audience; values.yaml lacks runtime.ui.enabled"},
+				"values.yaml has no runtime.package.manifestSHA256 of 64 hex characters; values.yaml lacks runtime.workloadIdentity.audience; values.yaml lacks runtime.ui.enabled; " +
+				"files/registration-manifest.json is dev.example.sample 1.2.3, not runtime.plugin.id and .version"},
 		"plugin manifest of another package": {replace: map[string]string{pluginChartPluginManifestFile: samplePluginManifest},
 			want: fmt.Sprintf("files/plugin-manifest.json has SHA-256 %x, not runtime.package.manifestSHA256", sha256.Sum256([]byte(samplePluginManifest)))},
 		"plugin manifest of another plugin": {replace: withPluginManifest(strings.Replace(samplePluginManifest, `"pluginId":"`+samplePlugin, `"pluginId":"dev.example.other`, 1)),
@@ -506,14 +523,17 @@ func TestPlanRefusesAChartOutsideTheContract(t *testing.T) {
 			want: "files/plugin-manifest.json: invalid character 'p' looking for beginning of value"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			chart := writeSampleChart(t, test.replace)
+			chart := archiveSampleChart(t, test.replace)
 			_, _, err := pmPlan(t, ctx, chart)
 			require.EqualError(t, err, "chart "+chart+" does not follow the plugin chart contract: "+test.want)
 		})
 	}
 
 	_, _, err := pmPlan(t, ctx, writeTestFile(t, "notes.txt", "not a chart"))
-	require.ErrorContains(t, err, "is neither a chart directory nor a chart archive (.tgz)")
+	require.ErrorContains(t, err, "notes.txt is no chart archive (.tgz)")
+	directory := t.TempDir()
+	_, _, err = pmPlan(t, ctx, directory)
+	require.EqualError(t, err, "chart "+directory+" is a directory: plan the archive 'helm package' makes of it, so that apply deploys exactly the reviewed bytes")
 	require.Empty(t, cluster.calls(), "a refused chart reads nothing from the cluster")
 }
 
@@ -521,7 +541,7 @@ func TestPlanShowsTheLicenceTrustOfThePluginManifest(t *testing.T) {
 	_, ctx := newPluginManagerServer(t)
 	newStubCluster(t)
 
-	plan, stderr, err := pmPlan(t, ctx, writeSampleChart(t, withPluginManifest(samplePluginManifest)))
+	plan, stderr, err := pmPlan(t, ctx, archiveSampleChart(t, withPluginManifest(samplePluginManifest)))
 	require.NoError(t, err)
 	digest := fmt.Sprintf("%x", sha256.Sum256([]byte(samplePluginManifest)))
 	require.Equal(t, planPlugin{ID: samplePlugin, Version: samplePluginVersion, ManifestSHA256: digest, HasPluginManifest: true}, plan.Plugin)
@@ -535,21 +555,54 @@ func TestPlanShowsTheLicenceTrustOfThePluginManifest(t *testing.T) {
 		"Core verifies the plugin's licences against it instead of its operator trust file: import them after 'apply'.\n")
 }
 
+func TestPlanReadsAChartArchiveAsHelmDoes(t *testing.T) {
+	_, ctx := newPluginManagerServer(t)
+	newStubCluster(t)
+	values, withoutUI := sampleChartFiles[pluginChartValuesFile], strings.Replace(sampleChartFiles[pluginChartValuesFile], "enabled: true", "enabled: false", 1)
+	// archive is the sample chart with values.yaml replaced by the entries.
+	archive := func(entries ...[2]string) string {
+		for name, content := range sampleChartFiles {
+			if name != pluginChartValuesFile {
+				entries = append(entries, [2]string{sampleChart + "/" + name, content})
+			}
+		}
+		return packChart(t, entries...)
+	}
+
+	plan, _, err := pmPlan(t, ctx, archive([2]string{sampleChart + "/./values.yaml", withoutUI}))
+	require.NoError(t, err)
+	require.Empty(t, plan.UIOrigin, "Helm reads sample-plugin/./values.yaml as values.yaml")
+
+	for name, test := range map[string]struct {
+		entries [][2]string
+		want    string
+	}{
+		"a file twice":           {entries: [][2]string{{sampleChart + "/values.yaml", values}, {sampleChart + "/./values.yaml", withoutUI}}, want: "has values.yaml twice"},
+		"a parent directory":     {entries: [][2]string{{sampleChart + "/values.yaml", values}, {sampleChart + "/../values.yaml", withoutUI}}, want: `has an entry outside its chart directory: "sample-plugin/../values.yaml"`},
+		"an absolute path":       {entries: [][2]string{{sampleChart + "/values.yaml", values}, {sampleChart + "//etc/values.yaml", withoutUI}}, want: `has an entry outside its chart directory: "sample-plugin//etc/values.yaml"`},
+		"a file above the limit": {entries: [][2]string{{sampleChart + "/values.yaml", values + strings.Repeat(" ", pluginChartFileLimit)}}, want: "is larger than 4 MiB"},
+	} {
+		chart := archive(test.entries...)
+		_, _, err := pmPlan(t, ctx, chart)
+		require.ErrorContains(t, err, test.want, name)
+	}
+}
+
 func TestPlanRequiresWhatItCannotDiscoverSafely(t *testing.T) {
 	_, ctx := newPluginManagerServer(t)
 	newStubCluster(t)
 
-	_, _, err := pmRun(ctx, pmTestCmd, pmPlanCmd, writeSampleChart(t, nil), "--"+pluginPlanUIHostFlag, stubUIHost)
+	_, _, err := pmRun(ctx, pmTestCmd, pmPlanCmd, archiveSampleChart(t, nil), "--"+pluginPlanUIHostFlag, stubUIHost)
 	require.ErrorContains(t, err, `required flag(s) "plugin-ca-issuer" not set`)
 
-	_, _, err = pmRun(ctx, pmTestCmd, pmPlanCmd, writeSampleChart(t, nil), "--"+pluginPlanPluginCAIssuerFlag, stubPluginCA)
+	_, _, err = pmRun(ctx, pmTestCmd, pmPlanCmd, archiveSampleChart(t, nil), "--"+pluginPlanPluginCAIssuerFlag, stubPluginCA)
 	require.EqualError(t, err, "chart sample-plugin serves a UI: name its host with --ui-host")
 }
 
 func TestPlanForAChartWithoutUINeedsNoUISite(t *testing.T) {
 	_, ctx := newPluginManagerServer(t)
 	cluster := newStubCluster(t)
-	chart := writeSampleChart(t, map[string]string{pluginChartValuesFile: strings.Replace(sampleChartFiles[pluginChartValuesFile], "enabled: true", "enabled: false", 1)})
+	chart := archiveSampleChart(t, map[string]string{pluginChartValuesFile: strings.Replace(sampleChartFiles[pluginChartValuesFile], "enabled: true", "enabled: false", 1)})
 
 	stdout, _, err := pmRun(ctx, pmTestCmd, pmPlanCmd, chart, "--"+pluginPlanPluginCAIssuerFlag, stubPluginCA)
 	require.NoError(t, err)
@@ -565,7 +618,7 @@ func TestPlanForAChartWithoutUINeedsNoUISite(t *testing.T) {
 func TestPlanRecordsFailedChecksAndStillWritesThePlan(t *testing.T) {
 	fixture, ctx := newPluginManagerServer(t)
 	cluster := newStubCluster(t)
-	chart := writeSampleChart(t, nil)
+	chart := archiveSampleChart(t, nil)
 	missing := map[string]string{
 		checkNamespace:        "_/namespaces/" + stubNamespace,
 		checkPullSecret:       stubSecrets + samplePullSecret,
@@ -601,7 +654,7 @@ func TestPlanRecordsFailedChecksAndStillWritesThePlan(t *testing.T) {
 func TestPlanLeavesTheAdmissionCheckerEmptyForTheFirstPlugin(t *testing.T) {
 	fixture, ctx := newPluginManagerServer(t)
 	newStubCluster(t)
-	chart := writeSampleChart(t, nil)
+	chart := archiveSampleChart(t, nil)
 
 	plan, stderr, err := pmPlan(t, ctx, chart)
 	require.NoError(t, err)
@@ -620,7 +673,7 @@ func TestPlanLeavesTheAdmissionCheckerEmptyForTheFirstPlugin(t *testing.T) {
 func TestPlanChecksForAnInstallationItWouldNotContinue(t *testing.T) {
 	fixture, ctx := newPluginManagerServer(t)
 	newStubCluster(t)
-	chart := writeSampleChart(t, nil)
+	chart := archiveSampleChart(t, nil)
 	origin := "https://" + stubUIHost
 	existing := &cp.PluginInstallation{InstallationId: uuid.New(), PluginId: samplePlugin, PackageSha256: samplePackage, State: cp.PluginInstallationStateInstalled,
 		BackendUrl: sampleBackend, UiOrigin: &origin, Organizations: []cp.PluginEnablement{}}

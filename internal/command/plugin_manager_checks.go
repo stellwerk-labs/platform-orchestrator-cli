@@ -142,6 +142,10 @@ func pluginManagerCheck(unreadable error) planCheck {
 // chartCheck holds the chart against the plan: a local chart can change
 // after the plan was written.
 func chartCheck(plan installPlan, chart pluginChart) planCheck {
+	if plan.Chart.SHA256 != chart.archiveSHA256 {
+		return planCheck{Name: checkChart, Detail: fmt.Sprintf("%s is not the chart archive the plan was written for: its SHA-256 is %s, not %s; plan again",
+			plan.Chart.Reference, chart.archiveSHA256, plan.Chart.SHA256)}
+	}
 	if plan.Chart.Name != chart.name || plan.Chart.Version != chart.version || plan.Plugin != chart.plannedPlugin() {
 		pluginManifest := "no plugin manifest"
 		if chart.pluginManifest != nil {

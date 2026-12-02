@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -134,11 +135,11 @@ func (s *plannedSample) stepCalls() []string {
 }
 
 func (s *plannedSample) helmMigrate() string {
-	return helmInContext + "upgrade --install sample-plugin " + s.chart + " -n stellwerk-plugins -f " + s.values + " --set runtime.migration.enabled=true"
+	return helmInContext + "upgrade --install sample-plugin " + stubVerifiedChart + " -n stellwerk-plugins -f " + s.values + " --set runtime.migration.enabled=true"
 }
 
 func (s *plannedSample) helmRun() string {
-	return helmInContext + "upgrade sample-plugin " + s.chart + " -n stellwerk-plugins -f " + s.values
+	return helmInContext + "upgrade sample-plugin " + stubVerifiedChart + " -n stellwerk-plugins -f " + s.values
 }
 
 // stepOutcomes are the outcomes of the seven steps a run printed, in order.
@@ -196,6 +197,8 @@ func TestApplyInstallsThePlanStepByStep(t *testing.T) {
 	}
 	require.JSONEq(t, sampleChartFiles[pluginChartRegistrationManifestFile], string(s.fixture.packages[0].Manifest))
 	require.NotContains(t, s.fixture.writes()[0].body, "plugin_manifest", "a chart without a plugin manifest registers the package as before")
+	require.Equal(t, readTestFile(t, s.chart), readTestFile(t, filepath.Join(s.cluster.dir, "deployed-chart")), "Helm deploys the verified archive")
+	require.NoFileExists(t, strings.TrimSpace(readTestFile(t, filepath.Join(s.cluster.dir, "deployed-chart-path"))), "apply removes its copy")
 
 	require.Equal(t, cp.PluginInstallationStateActive, item.State)
 	require.Equal(t, sampleBackend, item.BackendUrl)
@@ -316,27 +319,15 @@ func TestApplyRefusesToTakeOverTheReleaseOfAnotherChart(t *testing.T) {
 
 func TestApplyRefusesAChartThatChangedSinceThePlan(t *testing.T) {
 	s := planSample(t, false)
-	s.editPlan(func(plan map[string]any) { plan["plugin"].(map[string]any)["manifestSHA256"] = pmTestNextPackage })
+	planned := fileSHA256(t, s.chart)
+	// A template changed: nothing the contract reads, everything Helm deploys.
+	require.NoError(t, os.Rename(archiveSampleChart(t, map[string]string{"templates/job.yaml": "kind: Job\n"}), s.chart))
 
 	_, stderr, err := s.apply()
 	require.ErrorContains(t, err, "fix the failed checks (chart)")
-	require.Contains(t, stderr, "Check chart failed: "+s.chart+" is now sample-plugin 1.2.3-rc.1 with package "+samplePackage+" and no plugin manifest, not what the plan was written for; plan again\n")
+	require.Contains(t, stderr, "Check chart failed: "+s.chart+" is not the chart archive the plan was written for: its SHA-256 is "+fileSHA256(t, s.chart)+", not "+planned+"; plan again\n")
 	require.Empty(t, s.fixture.writes())
-}
-
-func TestApplyRefusesAPluginManifestThePlanDoesNotRecord(t *testing.T) {
-	// The chart was planned without the plugin manifest its values pin; the
-	// archive at the planned path ships it now.
-	planned := withPluginManifest(samplePluginManifest)
-	planned[pluginChartPluginManifestFile] = ""
-	s := planSampleChart(t, false, planned)
-	require.NoError(t, os.Rename(archiveSampleChart(t, withPluginManifest(samplePluginManifest)), s.chart))
-
-	_, stderr, err := s.apply()
-	require.ErrorContains(t, err, "fix the failed checks (chart)")
-	require.Contains(t, stderr, fmt.Sprintf("Check chart failed: %s is now sample-plugin 1.2.3-rc.1 with package %x and its plugin manifest, not what the plan was written for; plan again\n",
-		s.chart, sha256.Sum256([]byte(samplePluginManifest))))
-	require.Empty(t, s.fixture.writes())
+	require.Empty(t, s.stepCalls())
 }
 
 func TestApplyRegistersThePluginManifestThePlanNames(t *testing.T) {

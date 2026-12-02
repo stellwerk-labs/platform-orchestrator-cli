@@ -87,6 +87,7 @@ licences against it only once the installation is active.`,
 		if err != nil {
 			return err
 		}
+		defer apply.close()
 		if err := apply.run(); err != nil {
 			return err
 		}
@@ -108,6 +109,8 @@ type pluginApply struct {
 	chart pluginChart
 	site  pluginSite
 	w     *pluginManagerWriter
+	// chartFile is the verified chart archive every Helm call deploys.
+	chartFile string
 	// installation is nil until Core records one for the plan's plugin.
 	installation *cp.PluginInstallation
 	valuesFile   string
@@ -155,8 +158,29 @@ func newPluginApply(cmd *cobra.Command, planFile string) (*pluginApply, error) {
 	if a.valuesFile, _ = cmd.Flags().GetString(pluginApplyValuesOutFlag); a.valuesFile == "" {
 		a.valuesFile = filepath.Join(filepath.Dir(planFile), plan.Release+"-site.yaml")
 	}
+	if a.chartFile, err = verifiedChartFile(a.chart); err != nil {
+		return nil, err
+	}
 	return a, nil
 }
+
+// verifiedChartFile keeps the chart archive apply verified in a private
+// directory: every Helm call deploys these bytes, whatever happens at the
+// chart reference meanwhile.
+func verifiedChartFile(chart pluginChart) (string, error) {
+	dir, err := os.MkdirTemp("", "octl-verified-chart-")
+	if err != nil {
+		return "", errors.Wrap(err, "failed to keep the verified chart")
+	}
+	file := filepath.Join(dir, "chart.tgz")
+	if err := os.WriteFile(file, chart.archive, 0o600); err != nil {
+		_ = os.RemoveAll(dir)
+		return "", errors.Wrap(err, "failed to keep the verified chart")
+	}
+	return file, nil
+}
+
+func (a *pluginApply) close() { _ = os.RemoveAll(filepath.Dir(a.chartFile)) }
 
 func readInstallPlan(path string) (installPlan, error) {
 	raw, err := os.ReadFile(path) //nolint:gosec // G304: the plan the operator named
@@ -379,7 +403,7 @@ func (a *pluginApply) migrate() (string, error) {
 		return fmt.Sprintf("release %s is past its migration", a.plan.Release), nil
 	}
 	if !sameValues(deployed, migrating) {
-		if _, err := a.site.helm("upgrade", "--install", a.plan.Release, a.plan.Chart.Reference, "-n", a.plan.Namespace, "-f", a.valuesFile, "--set", "runtime.migration.enabled=true"); err != nil {
+		if _, err := a.site.helm("upgrade", "--install", a.plan.Release, a.chartFile, "-n", a.plan.Namespace, "-f", a.valuesFile, "--set", "runtime.migration.enabled=true"); err != nil {
 			return "", err
 		}
 	}
@@ -398,7 +422,7 @@ func (a *pluginApply) startRuntime() (string, error) {
 	skipped := ""
 	if sameValues(deployed, a.values) {
 		skipped = fmt.Sprintf("release %s runs %s %s with these values", a.plan.Release, a.plan.Chart.Name, a.plan.Chart.Version)
-	} else if _, err := a.site.helm("upgrade", a.plan.Release, a.plan.Chart.Reference, "-n", a.plan.Namespace, "-f", a.valuesFile); err != nil {
+	} else if _, err := a.site.helm("upgrade", a.plan.Release, a.chartFile, "-n", a.plan.Namespace, "-f", a.valuesFile); err != nil {
 		return "", err
 	}
 	infoMessageF("Waiting up to %s for deployment/%s.", pluginRolloutTimeout, a.workload())
