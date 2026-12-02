@@ -123,6 +123,11 @@ case "$tool" in
     fi ;;
   helm)
     shift 2
+    if [ "$1" = upgrade ]; then
+      release=$2; [ "$2" = --install ] && release=$3
+      case "$release" in ""|*[!a-z0-9.-]*|[!a-z0-9]*|*[!a-z0-9]) echo "Error: invalid release name \"$release\"" >&2; exit 1 ;; esac
+      [ ${#release} -le 53 ] || { echo "Error: release name \"$release\" exceeds max length of 53" >&2; exit 1; }
+    fi
     case "$1 $2" in
       "list "*) cat "$root/helm-list" 2>/dev/null || echo '[]' ;;
       "get values") cat "$root/helm-values" ;;

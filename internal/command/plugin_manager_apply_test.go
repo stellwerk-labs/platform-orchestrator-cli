@@ -617,6 +617,16 @@ func TestApplyMigratesAgainWhenTheReleaseDoesNotHoldThePlan(t *testing.T) {
 	_, _, err = s.apply()
 	require.ErrorContains(t, err, "Activate the installation: failed: ")
 	require.Equal(t, []string{helmListRelease, helmGetValues, kubectlGetJob, s.helmMigrate(), kubectlGetJob, helmListRelease, helmGetValues, s.helmRun(), kubectlRollout}, s.stepCalls())
+
+	// The plan's chart and values, but a release Helm does not report deployed: both phases run.
+	for _, status := range []string{"failed", "pending-upgrade"} {
+		s.helmDeployed(sampleChartVersion, false)
+		s.cluster.put("helm-list", `[{"name":"sample-plugin","namespace":"stellwerk-plugins","status":"`+status+`","chart":"sample-plugin-`+sampleChartVersion+`"}]`)
+		s.cluster.calls()
+		_, _, err = s.apply()
+		require.ErrorContains(t, err, "Activate the installation: failed: ")
+		require.Equal(t, []string{helmListRelease, kubectlGetJob, kubectlDeleteJob, s.helmMigrate(), kubectlGetJob, helmListRelease, s.helmRun(), kubectlRollout}, s.stepCalls(), status)
+	}
 }
 
 func TestApplyStopsBeforeTheIdentitiesOfTheFirstPlugin(t *testing.T) {
@@ -678,6 +688,19 @@ func TestApplyCreatesTheAdmissionCheckerOnRequestAndKeepsItsTokenInAFile(t *test
 	_, stderr, err = s.apply(pmCreateChecker, pmCheckerToken, filepath.Join(t.TempDir(), "unused.token"))
 	require.NoError(t, err)
 	require.Equal(t, pmStepSkipped, stepOutcomes(stderr)[2])
+}
+
+func TestApplyReusesTheCheckerCoreRecordsByThen(t *testing.T) {
+	// The plan was written for the first plugin of the Core; another plugin was installed since.
+	s := planSample(t, true)
+	checker := pmOtherInstallation(s.fixture)
+	tokenFile := filepath.Join(t.TempDir(), "admission-checker.token")
+
+	_, _, err := s.apply(pmCreateChecker, pmCheckerToken, tokenFile)
+	require.NoError(t, err)
+	require.Equal(t, checker, *s.installation().AdmissionCheckerId)
+	require.NotContains(t, s.fixture.iam.requestLines(), "POST "+pmIamPrincipals, "no second checker")
+	require.NoFileExists(t, tokenFile)
 }
 
 func TestApplyKeepsTheTokenWhenCoreDoesNotRecordTheNewChecker(t *testing.T) {
