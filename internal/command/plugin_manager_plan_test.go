@@ -39,6 +39,8 @@ const (
 	stubClusterIssuer = "_/clusterissuers.cert-manager.io/"
 	stubGateways      = stubCoreNamespace + "/gateways.gateway.networking.k8s.io/_list"
 	stubOpenID        = "raw/.well-known/openid-configuration"
+	stubKubeSystem    = "_/namespaces/kube-system"
+	stubClusterUID    = "6f1d6b0e-4c1a-4d55-9a62-0b8f5f3c9e11"
 
 	// The sample chart follows the plugin chart contract.
 	sampleChart         = "sample-plugin"
@@ -59,7 +61,7 @@ const (
 //
 //	calls                                  every call, one per line
 //	fail                                   a call that contains this text fails
-//	current-context, get-contexts          the kubeconfig
+//	current-context                        the kubeconfig
 //	chart.tgz                              what 'helm pull' delivers
 //	<context>/<namespace or _>/<resource>/<name>   an object; the content is its JSON
 //	<context>/<namespace or _>/<resource>/_list    what listing the resource answers
@@ -115,7 +117,8 @@ esac
 
 // stubSite is what a site ready for the sample plugin has in its cluster.
 var stubSite = map[string]string{
-	stubOpenID: `{"issuer":"` + pmTestIssuer + `"}`,
+	stubKubeSystem: `{"metadata":{"uid":"` + stubClusterUID + `"}}`,
+	stubOpenID:     `{"issuer":"` + pmTestIssuer + `"}`,
 	stubCoreNamespace + "/configmaps/_list": `{"items":[
 		{"data":{"SERVER_BASE_URL":"https://api.example.test","UI_HOST_URL":"` + stubConsoleOrigin + `"}},
 		{"data":{"SERVER_BASE_URL":"https://api.example.test","UI_HOST_URL":"` + stubConsoleOrigin + `"}},
@@ -151,7 +154,6 @@ func newStubCluster(t *testing.T) *stubCluster {
 	}
 	t.Setenv("PATH", filepath.Join(c.dir, "bin")+string(os.PathListSeparator)+os.Getenv("PATH"))
 	t.Setenv("STUB_CLUSTER", c.dir)
-	c.write("get-contexts", stubContext+"\n"+stubLaptopContext+"\n")
 	c.write("current-context", stubContext+"\n")
 	for object, content := range stubSite {
 		c.put(object, content)
@@ -336,7 +338,7 @@ func TestPlanDescribesTheInstallationFromTheChartAndTheCluster(t *testing.T) {
 
 	ok := func(name, detail string) planCheck { return planCheck{Name: name, OK: true, Detail: detail} }
 	require.Equal(t, installPlan{
-		SchemaVersion: 1, CoreAPIURL: os.Getenv("PO_API_URL"), KubeContext: stubContext,
+		SchemaVersion: 1, CoreAPIURL: os.Getenv("PO_API_URL"), KubeContext: stubContext, ClusterUID: stubClusterUID,
 		Chart:   planChart{Reference: chart, Name: sampleChart, Version: sampleChartVersion},
 		Plugin:  planPlugin{ID: samplePlugin, Version: samplePluginVersion, ManifestSHA256: samplePackage},
 		Release: sampleChart, Namespace: stubNamespace, BackendURL: sampleBackend, UIOrigin: "https://" + stubUIHost,
@@ -374,12 +376,13 @@ func TestPlanDescribesTheInstallationFromTheChartAndTheCluster(t *testing.T) {
 	calls := cluster.calls()
 	require.Equal(t, "kubectl config current-context", calls[0])
 	require.Equal(t, []string{
+		kubectlInContext + "get namespaces kube-system -o json",
 		kubectlInContext + "get --raw /.well-known/openid-configuration",
 		kubectlInContext + "-n platform-orchestrator get configmaps -o json",
 		kubectlInContext + "-n platform-orchestrator get gateways.gateway.networking.k8s.io -o json",
 		kubectlInContext + "-n platform-orchestrator get certificates.cert-manager.io console-tls -o json",
-	}, calls[1:5])
-	for _, call := range calls[5:] {
+	}, calls[1:6])
+	for _, call := range calls[6:] {
 		require.Regexp(t, "^"+kubectlInContext+`(-n stellwerk-plugins )?get \S+ \S+ -o name$`, call, "a check only reads, in the plan's context")
 	}
 }
@@ -411,8 +414,8 @@ func TestPlanReadsAChartArchiveAndAPinnedOCIReference(t *testing.T) {
 func TestPlanFlagsOverrideWhatTheClusterSays(t *testing.T) {
 	_, ctx := newPluginManagerServer(t)
 	cluster := newStubCluster(t)
-	// The laptop context has no objects: nothing below is read from the reference cluster.
-	cluster.write(stubLaptopContext+"/empty", "")
+	// The laptop context has only its identity: nothing below is read from the reference cluster.
+	cluster.write(stubLaptopContext+"/"+stubKubeSystem, `{"metadata":{"uid":"laptop-uid"}}`)
 
 	plan, _, err := pmPlan(t, ctx, writeSampleChart(t, nil),
 		"--"+pluginPlanKubeContextFlag, stubLaptopContext, "--"+pluginPlanNamespaceFlag, "plugins", "--"+pluginPlanReleaseFlag, "sample",
@@ -420,6 +423,7 @@ func TestPlanFlagsOverrideWhatTheClusterSays(t *testing.T) {
 		"--"+pluginPlanConsoleOriginFlag, "https://console.other.test", "--"+pluginPlanGatewayClassFlag, "cilium", "--"+pluginPlanUIIssuerFlag, "letsencrypt")
 	require.NoError(t, err)
 	require.Equal(t, stubLaptopContext, plan.KubeContext)
+	require.Equal(t, "laptop-uid", plan.ClusterUID)
 	require.Equal(t, "sample", plan.Release)
 	require.Equal(t, "plugins", plan.Namespace)
 	require.Equal(t, "https://sample-runtime.plugins.svc:8443", plan.BackendURL)
@@ -430,7 +434,9 @@ func TestPlanFlagsOverrideWhatTheClusterSays(t *testing.T) {
 		"consoleOrigin": "https://console.other.test",
 		"gateway":       map[string]any{"className": "cilium", "hostname": stubUIHost, "issuerName": "letsencrypt"},
 	}, runtime["ui"])
-	for _, call := range cluster.calls() {
+	calls := cluster.calls()
+	require.Equal(t, "kubectl --context laptop get namespaces kube-system -o json", calls[0])
+	for _, call := range calls[1:] {
 		require.Regexp(t, `^kubectl --context laptop (-n plugins )?get \S+ \S+ -o name$`, call, "only the checks read the cluster, in the named context")
 	}
 }

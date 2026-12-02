@@ -57,10 +57,11 @@ Every step whose target state already holds is skipped, and each prints one line
 with what to do. After a failure run the same command again: it continues where it stopped. Nothing is kept locally
 besides the site values.
 
-The command refuses a plan written for another Core API URL or for a kube context this kubeconfig does not have. It
-passes the plan's context to every kubectl and helm call and never uses the current context. It runs the plan's
-preflight checks again and refuses while one fails; --` + pluginApplySkipCheckFlag + ` accepts a named failure, for example
-` + checkCloudNativePG + ` with an external database.
+The command refuses a plan written for another Core API URL or another cluster: the plan records the UID of the
+cluster's kube-system namespace next to the kube context, and a context of the same name that reaches another cluster
+is refused before anything else. It passes the plan's context to every kubectl and helm call and never uses the
+current context. It runs the plan's preflight checks again and refuses while one fails; --` + pluginApplySkipCheckFlag + `
+accepts a named failure, for example ` + checkCloudNativePG + ` with an external database.
 
 When the plan names no admission checker and Core records none, this is the first plugin of the Core. The command then
 stops before it creates identities: the checker's token is shown once and has to be configured in the Data Plane.
@@ -125,14 +126,15 @@ func newPluginApply(cmd *cobra.Command, planFile string) (*pluginApply, error) {
 	if configured := MustConfiguration(cmd.Context()).ApiUrl; plan.CoreAPIURL != configured {
 		return nil, errors.Errorf("the plan was written for the Core at %s, but octl is configured for %s", plan.CoreAPIURL, configured)
 	}
-	contexts, err := toolOutput(cmd.Context(), "kubectl", "config", "get-contexts", "-o", "name")
+	a := &pluginApply{cmd: cmd, plan: plan, site: pluginSite{ctx: cmd.Context(), kubeContext: plan.KubeContext}}
+	uid, err := a.site.clusterUID()
 	if err != nil {
 		return nil, err
 	}
-	if !slices.Contains(strings.Fields(contexts), plan.KubeContext) {
-		return nil, errors.Errorf("the plan was written for the kube context %s, which this kubeconfig does not have", plan.KubeContext)
+	if uid != plan.ClusterUID {
+		return nil, errors.Errorf("the plan was written for the cluster whose kube-system namespace has UID %s, but kube context %s reaches the cluster with UID %s: "+
+			"apply it with the kubeconfig the plan was written with, or plan again", plan.ClusterUID, plan.KubeContext, uid)
 	}
-	a := &pluginApply{cmd: cmd, plan: plan, site: pluginSite{ctx: cmd.Context(), kubeContext: plan.KubeContext}}
 	if a.chart, err = loadPluginChart(cmd.Context(), plan.Chart.Reference); err != nil {
 		return nil, err
 	}

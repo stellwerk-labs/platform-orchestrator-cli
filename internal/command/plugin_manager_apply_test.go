@@ -28,12 +28,13 @@ const (
 	pmCreateChecker = "--" + pluginApplyCreateCheckerFlag
 	pmCheckerToken  = "--" + pluginApplyCheckerTokenFlag
 
-	helmInContext    = "helm --kube-context " + stubContext + " "
-	helmListRelease  = helmInContext + "list -n stellwerk-plugins --filter ^sample-plugin$ -o json"
-	helmGetValues    = helmInContext + "get values sample-plugin -n stellwerk-plugins -o json"
-	kubectlWaitJob   = kubectlInContext + "-n stellwerk-plugins wait --for=condition=complete job/sample-plugin-runtime-migration --timeout=15m"
-	kubectlRollout   = kubectlInContext + "-n stellwerk-plugins rollout status deployment/sample-plugin-runtime --timeout=10m"
-	sampleSiteValues = "sample-plugin-site.yaml"
+	helmInContext     = "helm --kube-context " + stubContext + " "
+	helmListRelease   = helmInContext + "list -n stellwerk-plugins --filter ^sample-plugin$ -o json"
+	helmGetValues     = helmInContext + "get values sample-plugin -n stellwerk-plugins -o json"
+	kubectlWaitJob    = kubectlInContext + "-n stellwerk-plugins wait --for=condition=complete job/sample-plugin-runtime-migration --timeout=15m"
+	kubectlRollout    = kubectlInContext + "-n stellwerk-plugins rollout status deployment/sample-plugin-runtime --timeout=10m"
+	kubectlClusterUID = kubectlInContext + "get namespaces kube-system -o json"
+	sampleSiteValues  = "sample-plugin-site.yaml"
 )
 
 var pmStepLine = regexp.MustCompile(`(?m)^[A-Z][a-z ]+: (done|skipped)\b`)
@@ -130,7 +131,7 @@ func (s *plannedSample) helmDeployed(chartVersion string, migrating bool) {
 func (s *plannedSample) stepCalls() []string {
 	var calls []string
 	for _, call := range s.cluster.calls() {
-		if !strings.HasPrefix(call, "kubectl config ") && !strings.Contains(call, " -o name") {
+		if call != kubectlClusterUID && !strings.Contains(call, " -o name") {
 			calls = append(calls, call)
 		}
 	}
@@ -163,7 +164,7 @@ func TestApplyInstallsThePlanStepByStep(t *testing.T) {
 	id := item.InstallationId.String()
 
 	require.Equal(t, []string{
-		"kubectl config get-contexts -o name",
+		kubectlClusterUID,
 		kubectlInContext + "get namespaces stellwerk-plugins -o name",
 		kubectlInContext + "-n stellwerk-plugins get secrets sample-plugin-images -o name",
 		kubectlInContext + "-n stellwerk-plugins get secrets plugin-gateway-public-key-v1 -o name",
@@ -253,10 +254,19 @@ func TestApplyRefusesAPlanForAnotherCoreOrCluster(t *testing.T) {
 		plan["coreApiUrl"], plan["kubeContext"] = os.Getenv("PO_API_URL"), "decommissioned"
 	})
 	_, _, err = s.apply()
-	require.EqualError(t, err, "the plan was written for the kube context decommissioned, which this kubeconfig does not have")
-	require.Equal(t, []string{"kubectl config get-contexts -o name"}, s.cluster.calls())
+	require.ErrorContains(t, err, "cannot read the identity of the cluster of kube context decommissioned: kubectl --context decommissioned get namespaces kube-system -o json: ")
 
-	s.editPlan(func(plan map[string]any) { plan["kubeContext"], plan["schemaVersion"] = stubContext, 2 })
+	// Another kubeconfig names another cluster "reference" too.
+	s.editPlan(func(plan map[string]any) { plan["kubeContext"] = stubContext })
+	s.cluster.put(stubKubeSystem, `{"metadata":{"uid":"9c0ffee0-0000-4000-8000-000000000000"}}`)
+	s.cluster.calls()
+	_, _, err = s.apply()
+	require.EqualError(t, err, "the plan was written for the cluster whose kube-system namespace has UID "+stubClusterUID+
+		", but kube context reference reaches the cluster with UID 9c0ffee0-0000-4000-8000-000000000000: apply it with the kubeconfig the plan was written with, or plan again")
+	require.Equal(t, []string{kubectlClusterUID}, s.cluster.calls(), "nothing else is read")
+	s.cluster.put(stubKubeSystem, stubSite[stubKubeSystem])
+
+	s.editPlan(func(plan map[string]any) { plan["schemaVersion"] = 2 })
 	_, _, err = s.apply()
 	require.EqualError(t, err, "the plan has schema version 2, this octl applies version 1; plan again")
 	require.Empty(t, s.fixture.requestLines(), "Core was not asked")

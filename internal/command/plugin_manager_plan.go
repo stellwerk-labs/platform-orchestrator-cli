@@ -42,6 +42,7 @@ type installPlan struct {
 	SchemaVersion int            `json:"schemaVersion"`
 	CoreAPIURL    string         `json:"coreApiUrl"`
 	KubeContext   string         `json:"kubeContext"`
+	ClusterUID    string         `json:"clusterUid"` // of kube-system: a context name can stand for another cluster
 	Chart         planChart      `json:"chart"`
 	Plugin        planPlugin     `json:"plugin"`
 	Release       string         `json:"release"`
@@ -254,6 +255,9 @@ func newInstallPlan(cmd *cobra.Command, site pluginSite, reference string, chart
 		LicenceTrust: planLicenceTrustOf(chart.licenceTrust),
 	}
 	var err error
+	if plan.ClusterUID, err = site.clusterUID(); err != nil {
+		return installPlan{}, err
+	}
 	if plan.Identities.WorkloadIssuer, err = flagOrDiscovered(cmd, pluginManagerWorkloadIssuerFlag, "the ServiceAccount token issuer", site.serviceAccountIssuer); err != nil {
 		return installPlan{}, err
 	}
@@ -335,6 +339,23 @@ func uiSiteValues(cmd *cobra.Command, site pluginSite, host string) (map[string]
 		"consoleOrigin": consoleOrigin,
 		"gateway":       map[string]any{"className": gatewayClass, "hostname": host, "issuerName": uiIssuer},
 	}, nil
+}
+
+// clusterUID reads the identity of the cluster: the UID of its kube-system
+// namespace, which no kubeconfig names.
+func (c pluginSite) clusterUID() (string, error) {
+	var namespace struct {
+		Metadata struct {
+			UID string `json:"uid"`
+		} `json:"metadata"`
+	}
+	if err := c.kubectlJSON(&namespace, "get", "namespaces", "kube-system"); err != nil {
+		return "", errors.Wrapf(err, "cannot read the identity of the cluster of kube context %s", c.kubeContext)
+	}
+	if namespace.Metadata.UID == "" {
+		return "", errors.Errorf("the kube-system namespace of kube context %s has no UID", c.kubeContext)
+	}
+	return namespace.Metadata.UID, nil
 }
 
 // serviceAccountIssuer reads the issuer of the cluster's ServiceAccount
