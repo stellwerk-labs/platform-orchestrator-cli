@@ -104,10 +104,16 @@ type helmRelease struct {
 	Chart  string `json:"chart"`
 }
 
+// helmListAnyState makes 'helm list' show a release in every state. Helm 3
+// hides all but deployed and failed releases without --all; Helm 4 shows them
+// all and no longer knows that flag. Both know the flag of each state.
+var helmListAnyState = []string{"--deployed", "--failed", "--pending", "--superseded", "--uninstalled", "--uninstalling"}
+
 // release returns the Helm release of that name in the namespace, in any
 // state, or nil when there is none.
 func (c pluginSite) release(namespace, name string) (*helmRelease, error) {
-	out, err := c.helm("list", "--all", "-n", namespace, "--filter", "^"+regexp.QuoteMeta(name)+"$", "-o", "json")
+	args := append([]string{"list"}, helmListAnyState...)
+	out, err := c.helm(append(args, "-n", namespace, "--filter", "^"+regexp.QuoteMeta(name)+"$", "-o", "json")...)
 	if err != nil {
 		return nil, err
 	}
