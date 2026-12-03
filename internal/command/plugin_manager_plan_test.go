@@ -480,7 +480,7 @@ func TestPlanFlagsOverrideWhatTheClusterSays(t *testing.T) {
 	for _, call := range calls[1 : len(calls)-1] {
 		require.Regexp(t, `^kubectl --context laptop (-n plugins )?get \S+ \S+ -o name$`, call, "only the checks read the cluster, in the named context")
 	}
-	require.Equal(t, "helm --kube-context laptop list --all -n plugins --filter ^sample$ -o json", calls[len(calls)-1])
+	require.Equal(t, "helm --kube-context laptop list --deployed --failed --pending --superseded --uninstalled --uninstalling -n plugins --filter ^sample$ -o json", calls[len(calls)-1])
 }
 
 func TestPlanNamesTheFlagForWhatItCannotDiscover(t *testing.T) {

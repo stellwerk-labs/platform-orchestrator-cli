@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -30,7 +31,7 @@ const (
 	pmCheckerToken  = "--" + pluginApplyCheckerTokenFlag
 
 	helmInContext     = "helm --kube-context " + stubContext + " "
-	helmListRelease   = helmInContext + "list --all -n stellwerk-plugins --filter ^sample-plugin$ -o json"
+	helmListRelease   = helmInContext + "list --deployed --failed --pending --superseded --uninstalled --uninstalling -n stellwerk-plugins --filter ^sample-plugin$ -o json"
 	helmGetValues     = helmInContext + "get values sample-plugin -n stellwerk-plugins -o json"
 	kubectlGetJob     = kubectlInContext + "-n stellwerk-plugins get jobs.batch sample-plugin-runtime-migration --ignore-not-found -o json"
 	kubectlDeleteJob  = kubectlInContext + "-n stellwerk-plugins delete jobs.batch sample-plugin-runtime-migration --cascade=foreground"
@@ -219,6 +220,31 @@ func TestApplyInstallsThePlanStepByStep(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, os.FileMode(0o600), info.Mode().Perm())
 	require.Equal(t, id, s.siteValues()["runtime"].(map[string]any)["installationId"])
+}
+
+// The stub helm accepts any flag. The installed helm does not: Helm 4 dropped
+// 'list --all', and apply stopped at its release check on every cluster.
+func TestApplyCallsHelmOnlyWithFlagsTheInstalledHelmKnows(t *testing.T) {
+	helm, err := exec.LookPath("helm")
+	if err != nil {
+		t.Skip("helm is not installed")
+	}
+	s := planSample(t, false)
+	_, _, err = s.apply()
+	require.NoError(t, err)
+
+	checked := 0
+	for _, call := range s.cluster.calls() {
+		args, isHelm := strings.CutPrefix(call, "helm ")
+		if !isHelm {
+			continue
+		}
+		// With --help helm parses the flags and exits without acting.
+		out, err := exec.CommandContext(t.Context(), helm, append(strings.Fields(args), "--help")...).CombinedOutput() //nolint:gosec // G204: the installed helm, with the arguments apply just used
+		require.NoError(t, err, "helm %s: %s", args, out)
+		checked++
+	}
+	require.Positive(t, checked)
 }
 
 func TestApplyKeepsHelmOnTheClusterOfThePlan(t *testing.T) {
