@@ -1003,6 +1003,24 @@ func (e PluginInstallationDiagnosticCode) Valid() bool {
 	}
 }
 
+// Defines values for PluginInstallationEntitlementTrustSource.
+const (
+	PluginInstallationEntitlementTrustSourceOperatorFile PluginInstallationEntitlementTrustSource = "operator_file"
+	PluginInstallationEntitlementTrustSourcePackage      PluginInstallationEntitlementTrustSource = "package"
+)
+
+// Valid indicates whether the value is a known member of the PluginInstallationEntitlementTrustSource enum.
+func (e PluginInstallationEntitlementTrustSource) Valid() bool {
+	switch e {
+	case PluginInstallationEntitlementTrustSourceOperatorFile:
+		return true
+	case PluginInstallationEntitlementTrustSourcePackage:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for PluginModuleOperationReceiptState.
 const (
 	PluginModuleOperationReceiptStateActive   PluginModuleOperationReceiptState = "active"
@@ -1886,6 +1904,48 @@ type EnvironmentCreateBody struct {
 
 	// Labels Labels used by module policy and add-on selectors.
 	Labels map[string]string `json:"labels,omitempty"`
+}
+
+// EnvironmentCustodyHandoff defines model for EnvironmentCustodyHandoff.
+type EnvironmentCustodyHandoff struct {
+	ActorId openapi_types.UUID `json:"actor_id"`
+
+	// AdmissionEpoch The Environment admission epoch the hand-over advanced to. Omitted for a dry run.
+	AdmissionEpoch *int64 `json:"admission_epoch,omitempty"`
+
+	// CreatedAt Omitted for a dry run.
+	CreatedAt       *time.Time         `json:"created_at,omitempty"`
+	DryRun          bool               `json:"dry_run"`
+	EnvironmentUuid openapi_types.UUID `json:"environment_uuid"`
+	FromRunnerId    string             `json:"from_runner_id"`
+	FromRunnerUuid  openapi_types.UUID `json:"from_runner_uuid"`
+	HandoffId       openapi_types.UUID `json:"handoff_id"`
+
+	// NativeTarget Exact native Runner authority and typed state-configuration identity. The digest is not rendered backend HCL or retained artifact storage identity.
+	NativeTarget NativeExecutionTargetReference `json:"native_target"`
+	ProjectUuid  openapi_types.UUID             `json:"project_uuid"`
+	Reason       string                         `json:"reason"`
+
+	// Replayed True when this is the stored record of an identical earlier request.
+	Replayed bool `json:"replayed"`
+}
+
+// EnvironmentCustodyHandoffRequest defines model for EnvironmentCustodyHandoffRequest.
+type EnvironmentCustodyHandoffRequest struct {
+	// ActorId The user who asked for the hand-over and is its audit record.
+	ActorId openapi_types.UUID `json:"actor_id"`
+
+	// DryRun Run every check and write nothing.
+	DryRun          *bool              `json:"dry_run,omitempty"`
+	EnvironmentUuid openapi_types.UUID `json:"environment_uuid"`
+
+	// FromRunnerUuid The Environment's current Runner as the Data Plane verified it.
+	FromRunnerUuid openapi_types.UUID `json:"from_runner_uuid"`
+
+	// NativeTarget Exact native Runner authority and typed state-configuration identity. The digest is not rendered backend HCL or retained artifact storage identity.
+	NativeTarget NativeExecutionTargetReference `json:"native_target"`
+	ProjectUuid  openapi_types.UUID             `json:"project_uuid"`
+	Reason       string                         `json:"reason"`
 }
 
 // EnvironmentDeletionImpact defines model for EnvironmentDeletionImpact.
@@ -4459,7 +4519,13 @@ type PluginInstallationEntitlement struct {
 
 	// InstallationGrant An imported grant as an operator sees it. Core decides with the grant that covers an organization; plugins see only the non-secret feature projection.
 	InstallationGrant *PluginEntitlementGrant `json:"installation_grant,omitempty"`
+
+	// TrustSource The trust Core verifies the installation's licences against: package while the served package's manifest brings licence trust, which then replaces the operator's trust file for this plugin, operator_file otherwise. A package trust of another class than Core's entitlement mode verifies no grant; they show untrusted.
+	TrustSource PluginInstallationEntitlementTrustSource `json:"trust_source"`
 }
+
+// PluginInstallationEntitlementTrustSource The trust Core verifies the installation's licences against: package while the served package's manifest brings licence trust, which then replaces the operator's trust file for this plugin, operator_file otherwise. A package trust of another class than Core's entitlement mode verifies no grant; they show untrusted.
+type PluginInstallationEntitlementTrustSource string
 
 // PluginInstallationIdentity defines model for PluginInstallationIdentity.
 type PluginInstallationIdentity struct {
@@ -4658,11 +4724,14 @@ type PluginOrganizationModePut struct {
 
 // PluginPackage defines model for PluginPackage.
 type PluginPackage struct {
-	CreatedAt      time.Time          `json:"created_at"`
-	CreatedBy      openapi_types.UUID `json:"created_by"`
-	Manifest       json.RawMessage    `json:"manifest"`
-	ManifestSha256 string             `json:"manifest_sha256"`
-	PluginId       string             `json:"plugin_id"`
+	CreatedAt time.Time          `json:"created_at"`
+	CreatedBy openapi_types.UUID `json:"created_by"`
+
+	// HasPluginManifest Whether the package is registered with its plugin manifest. Core keeps the bytes and never returns them.
+	HasPluginManifest bool            `json:"has_plugin_manifest"`
+	Manifest          json.RawMessage `json:"manifest"`
+	ManifestSha256    string          `json:"manifest_sha256"`
+	PluginId          string          `json:"plugin_id"`
 
 	// Revision The Plugin Manager revision this response reflects.
 	Revision *int64 `json:"revision,omitempty"`
@@ -4682,9 +4751,12 @@ type PluginPackagePush struct {
 	// Manifest The registration manifest of the package (identity, migration generation, capabilities, operations, UI contribution, service grants, authorization policies, entitlement declaration). Unknown fields are rejected. migration_generation is the plugin-owned schema generation the package runs on, 0 or absent while the plugin owns no schema. Each capability is declared once and in the plugin's own namespace, as an object with id (plugin.<plugin ID>.<name> with a one-segment name of lowercase letters, digits and inner hyphens, at most 255 characters in all), display_name, description, category, level (read, write or manage) and scopes (organization, project, environment); each operation is declared once and none in Core's host namespace (core., iam.); the UI route_prefix is a slash followed by lowercase segments without a trailing slash, its only spelling.
 	Manifest json.RawMessage `json:"manifest"`
 
-	// ManifestSha256 SHA-256 of the package manifest the plugin runtime verifies.
+	// ManifestSha256 SHA-256 of the plugin manifest (plugin-manifest.json) the plugin runtime verifies.
 	ManifestSha256 string `json:"manifest_sha256"`
-	Reason         string `json:"reason"`
+
+	// PluginManifest Optional and write-only. The exact bytes of that plugin manifest, base64-encoded: at most 256 KiB, so at most 349528 characters. The request body of a push is limited to 2 MiB. Core refuses them when their SHA-256 is not manifest_sha256 or they exceed 256 KiB; when schemaVersion is not 1 or pluginId and pluginVersion are not the id and version of manifest; when the entitlement mode, features or limits differ from those of manifest; and when entitlement.trust, the licence trust the package brings for its plugin, is given without mode required, is not a valid trust document of its stated trust_class, or has an issuer whose plugin_ids is not exactly [pluginId].
+	PluginManifest *[]byte `json:"plugin_manifest,omitempty"`
+	Reason         string  `json:"reason"`
 }
 
 // PluginPinOperationReceipt defines model for PluginPinOperationReceipt.
@@ -6171,6 +6243,9 @@ type CreateEnvironmentTypeJSONRequestBody = EnvironmentTypeCreateBody
 // UpdateEnvironmentTypeJSONRequestBody defines body for UpdateEnvironmentType for application/json ContentType.
 type UpdateEnvironmentTypeJSONRequestBody = EnvironmentTypeUpdateBody
 
+// HandOverEnvironmentCustodyJSONRequestBody defines body for HandOverEnvironmentCustody for application/json ContentType.
+type HandOverEnvironmentCustodyJSONRequestBody = EnvironmentCustodyHandoffRequest
+
 // CreateModuleCatalogueEntryJSONRequestBody defines body for CreateModuleCatalogueEntry for application/json ContentType.
 type CreateModuleCatalogueEntryJSONRequestBody = ModuleCatalogueCreateBody
 
@@ -7397,6 +7472,24 @@ type ClientInterface interface {
 	// Corresponds with PATCH /orgs/{orgId}/env-types/{envTypeId} (the `UpdateEnvironmentType` operationId).
 	UpdateEnvironmentType(ctx context.Context, orgId OrgIdPathParam, envTypeId EnvTypeIdPathParam, body UpdateEnvironmentTypeJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// HandOverEnvironmentCustodyWithBody Hand an Environment over to one Native Runner on its unchanged state configuration.
+	//
+	// Restricted to the Data Plane's admission identity, like Deployment admissions; another identity is refused with 403 deployment_admission_service_forbidden. A new hand-over rechecks that actor_id holds runner_write on the organization (403 plugin_actor_forbidden, 503 authorization_unavailable when IAM cannot answer). Repeating the identical request returns the stored record with 200 and replayed true without that recheck, so the Data Plane can learn the outcome of a hand-over it could not confirm. Under the Environment admission lock Core requires, in this order: an active Environment that is not yet Native-first, no unresolved Deployment admission or plugin dispatch, from_runner_uuid as the Environment's current Runner, Runner rules that select exactly the Runner of native_target, a native_target that passes the check the next Native admission runs, and the current Runner's state configuration digest equal to the target's. The first failed precondition refuses with 409 and one of the error codes already_handed_over_differently, environment_not_active, environment_already_native_first, environment_busy, plugin_operation_open, current_runner_differs, rules_do_not_select_target, target_not_qualified or state_configuration_differs. Otherwise Core advances the Environment admission epoch, records the hand-over, assigns the target Runner, makes the Environment Native-first and emits environment.updated, all in one transaction. The Native admission checks then start at this record. An Environment has at most one hand-over and none back. With dry_run every check runs and nothing is written.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with PUT /orgs/{orgId}/environment-custody-handoffs/{handoffId} (the `HandOverEnvironmentCustody` operationId).
+	HandOverEnvironmentCustodyWithBody(ctx context.Context, orgId OrgIdPathParam, handoffId openapi_types.UUID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// HandOverEnvironmentCustody Hand an Environment over to one Native Runner on its unchanged state configuration.
+	//
+	// Restricted to the Data Plane's admission identity, like Deployment admissions; another identity is refused with 403 deployment_admission_service_forbidden. A new hand-over rechecks that actor_id holds runner_write on the organization (403 plugin_actor_forbidden, 503 authorization_unavailable when IAM cannot answer). Repeating the identical request returns the stored record with 200 and replayed true without that recheck, so the Data Plane can learn the outcome of a hand-over it could not confirm. Under the Environment admission lock Core requires, in this order: an active Environment that is not yet Native-first, no unresolved Deployment admission or plugin dispatch, from_runner_uuid as the Environment's current Runner, Runner rules that select exactly the Runner of native_target, a native_target that passes the check the next Native admission runs, and the current Runner's state configuration digest equal to the target's. The first failed precondition refuses with 409 and one of the error codes already_handed_over_differently, environment_not_active, environment_already_native_first, environment_busy, plugin_operation_open, current_runner_differs, rules_do_not_select_target, target_not_qualified or state_configuration_differs. Otherwise Core advances the Environment admission epoch, records the hand-over, assigns the target Runner, makes the Environment Native-first and emits environment.updated, all in one transaction. The Native admission checks then start at this record. An Environment has at most one hand-over and none back. With dry_run every check runs and nothing is written.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with PUT /orgs/{orgId}/environment-custody-handoffs/{handoffId} (the `HandOverEnvironmentCustody` operationId).
+	HandOverEnvironmentCustody(ctx context.Context, orgId OrgIdPathParam, handoffId openapi_types.UUID, body HandOverEnvironmentCustodyJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// ListEnvironmentsInOrg List environments in an organization
 	//
 	// Corresponds with GET /orgs/{orgId}/envs (the `ListEnvironmentsInOrg` operationId).
@@ -8542,7 +8635,7 @@ type ClientInterface interface {
 
 	// PushPluginPackageWithBody Register an immutable plugin package.
 	//
-	// Requires plugin_manager_write. Core validates the registration manifest; the digest names the package manifest that the plugin runtime verifies. Pushing the same digest with the same manifest again changes nothing. Every write is idempotent by key, requires the expected Plugin Manager revision and a reason, and writes one audit event in the same transaction.
+	// Requires plugin_manager_write. Core validates the registration manifest; the digest names the plugin manifest (plugin-manifest.json) that the plugin runtime verifies. With plugin_manifest, Core also checks those exact bytes against the digest and the registration manifest and refuses them with 400 plugin_package_manifest_invalid; a registration manifest Core refuses gives 400 plugin_manifest_invalid. Once a package of the plugin is registered with its plugin manifest, a new package without one is refused with 409 plugin_package_manifest_required. Pushing the same digest with the same manifest again changes nothing, except that it attaches a plugin_manifest to a package registered without one. The response shows has_plugin_manifest and never the bytes. Every write is idempotent by key, requires the expected Plugin Manager revision and a reason, and writes one audit event in the same transaction.
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -8551,7 +8644,7 @@ type ClientInterface interface {
 
 	// PushPluginPackage Register an immutable plugin package.
 	//
-	// Requires plugin_manager_write. Core validates the registration manifest; the digest names the package manifest that the plugin runtime verifies. Pushing the same digest with the same manifest again changes nothing. Every write is idempotent by key, requires the expected Plugin Manager revision and a reason, and writes one audit event in the same transaction.
+	// Requires plugin_manager_write. Core validates the registration manifest; the digest names the plugin manifest (plugin-manifest.json) that the plugin runtime verifies. With plugin_manifest, Core also checks those exact bytes against the digest and the registration manifest and refuses them with 400 plugin_package_manifest_invalid; a registration manifest Core refuses gives 400 plugin_manifest_invalid. Once a package of the plugin is registered with its plugin manifest, a new package without one is refused with 409 plugin_package_manifest_required. Pushing the same digest with the same manifest again changes nothing, except that it attaches a plugin_manifest to a package registered without one. The response shows has_plugin_manifest and never the bytes. Every write is idempotent by key, requires the expected Plugin Manager revision and a reason, and writes one audit event in the same transaction.
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -9364,6 +9457,44 @@ func (c *Client) UpdateEnvironmentTypeWithBody(ctx context.Context, orgId OrgIdP
 // Corresponds with PATCH /orgs/{orgId}/env-types/{envTypeId} (the `UpdateEnvironmentType` operationId).
 func (c *Client) UpdateEnvironmentType(ctx context.Context, orgId OrgIdPathParam, envTypeId EnvTypeIdPathParam, body UpdateEnvironmentTypeJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewUpdateEnvironmentTypeRequest(c.Server, orgId, envTypeId, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// HandOverEnvironmentCustodyWithBody Hand an Environment over to one Native Runner on its unchanged state configuration.
+//
+// Restricted to the Data Plane's admission identity, like Deployment admissions; another identity is refused with 403 deployment_admission_service_forbidden. A new hand-over rechecks that actor_id holds runner_write on the organization (403 plugin_actor_forbidden, 503 authorization_unavailable when IAM cannot answer). Repeating the identical request returns the stored record with 200 and replayed true without that recheck, so the Data Plane can learn the outcome of a hand-over it could not confirm. Under the Environment admission lock Core requires, in this order: an active Environment that is not yet Native-first, no unresolved Deployment admission or plugin dispatch, from_runner_uuid as the Environment's current Runner, Runner rules that select exactly the Runner of native_target, a native_target that passes the check the next Native admission runs, and the current Runner's state configuration digest equal to the target's. The first failed precondition refuses with 409 and one of the error codes already_handed_over_differently, environment_not_active, environment_already_native_first, environment_busy, plugin_operation_open, current_runner_differs, rules_do_not_select_target, target_not_qualified or state_configuration_differs. Otherwise Core advances the Environment admission epoch, records the hand-over, assigns the target Runner, makes the Environment Native-first and emits environment.updated, all in one transaction. The Native admission checks then start at this record. An Environment has at most one hand-over and none back. With dry_run every check runs and nothing is written.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with PUT /orgs/{orgId}/environment-custody-handoffs/{handoffId} (the `HandOverEnvironmentCustody` operationId).
+func (c *Client) HandOverEnvironmentCustodyWithBody(ctx context.Context, orgId OrgIdPathParam, handoffId openapi_types.UUID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewHandOverEnvironmentCustodyRequestWithBody(c.Server, orgId, handoffId, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// HandOverEnvironmentCustody Hand an Environment over to one Native Runner on its unchanged state configuration.
+//
+// Restricted to the Data Plane's admission identity, like Deployment admissions; another identity is refused with 403 deployment_admission_service_forbidden. A new hand-over rechecks that actor_id holds runner_write on the organization (403 plugin_actor_forbidden, 503 authorization_unavailable when IAM cannot answer). Repeating the identical request returns the stored record with 200 and replayed true without that recheck, so the Data Plane can learn the outcome of a hand-over it could not confirm. Under the Environment admission lock Core requires, in this order: an active Environment that is not yet Native-first, no unresolved Deployment admission or plugin dispatch, from_runner_uuid as the Environment's current Runner, Runner rules that select exactly the Runner of native_target, a native_target that passes the check the next Native admission runs, and the current Runner's state configuration digest equal to the target's. The first failed precondition refuses with 409 and one of the error codes already_handed_over_differently, environment_not_active, environment_already_native_first, environment_busy, plugin_operation_open, current_runner_differs, rules_do_not_select_target, target_not_qualified or state_configuration_differs. Otherwise Core advances the Environment admission epoch, records the hand-over, assigns the target Runner, makes the Environment Native-first and emits environment.updated, all in one transaction. The Native admission checks then start at this record. An Environment has at most one hand-over and none back. With dry_run every check runs and nothing is written.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with PUT /orgs/{orgId}/environment-custody-handoffs/{handoffId} (the `HandOverEnvironmentCustody` operationId).
+func (c *Client) HandOverEnvironmentCustody(ctx context.Context, orgId OrgIdPathParam, handoffId openapi_types.UUID, body HandOverEnvironmentCustodyJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewHandOverEnvironmentCustodyRequest(c.Server, orgId, handoffId, body)
 	if err != nil {
 		return nil, err
 	}
@@ -12229,7 +12360,7 @@ func (c *Client) ListPluginPackages(ctx context.Context, reqEditors ...RequestEd
 
 // PushPluginPackageWithBody Register an immutable plugin package.
 //
-// Requires plugin_manager_write. Core validates the registration manifest; the digest names the package manifest that the plugin runtime verifies. Pushing the same digest with the same manifest again changes nothing. Every write is idempotent by key, requires the expected Plugin Manager revision and a reason, and writes one audit event in the same transaction.
+// Requires plugin_manager_write. Core validates the registration manifest; the digest names the plugin manifest (plugin-manifest.json) that the plugin runtime verifies. With plugin_manifest, Core also checks those exact bytes against the digest and the registration manifest and refuses them with 400 plugin_package_manifest_invalid; a registration manifest Core refuses gives 400 plugin_manifest_invalid. Once a package of the plugin is registered with its plugin manifest, a new package without one is refused with 409 plugin_package_manifest_required. Pushing the same digest with the same manifest again changes nothing, except that it attaches a plugin_manifest to a package registered without one. The response shows has_plugin_manifest and never the bytes. Every write is idempotent by key, requires the expected Plugin Manager revision and a reason, and writes one audit event in the same transaction.
 //
 // Takes any type of body and a specified content type.
 //
@@ -12248,7 +12379,7 @@ func (c *Client) PushPluginPackageWithBody(ctx context.Context, params *PushPlug
 
 // PushPluginPackage Register an immutable plugin package.
 //
-// Requires plugin_manager_write. Core validates the registration manifest; the digest names the package manifest that the plugin runtime verifies. Pushing the same digest with the same manifest again changes nothing. Every write is idempotent by key, requires the expected Plugin Manager revision and a reason, and writes one audit event in the same transaction.
+// Requires plugin_manager_write. Core validates the registration manifest; the digest names the plugin manifest (plugin-manifest.json) that the plugin runtime verifies. With plugin_manifest, Core also checks those exact bytes against the digest and the registration manifest and refuses them with 400 plugin_package_manifest_invalid; a registration manifest Core refuses gives 400 plugin_manifest_invalid. Once a package of the plugin is registered with its plugin manifest, a new package without one is refused with 409 plugin_package_manifest_required. Pushing the same digest with the same manifest again changes nothing, except that it attaches a plugin_manifest to a package registered without one. The response shows has_plugin_manifest and never the bytes. Every write is idempotent by key, requires the expected Plugin Manager revision and a reason, and writes one audit event in the same transaction.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -14210,6 +14341,60 @@ func NewUpdateEnvironmentTypeRequestWithBody(server string, orgId OrgIdPathParam
 	}
 
 	req, err := http.NewRequest(http.MethodPatch, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewHandOverEnvironmentCustodyRequest calls the generic HandOverEnvironmentCustody builder with application/json body
+func NewHandOverEnvironmentCustodyRequest(server string, orgId OrgIdPathParam, handoffId openapi_types.UUID, body HandOverEnvironmentCustodyJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewHandOverEnvironmentCustodyRequestWithBody(server, orgId, handoffId, "application/json", bodyReader)
+}
+
+// NewHandOverEnvironmentCustodyRequestWithBody constructs an http.Request for the HandOverEnvironmentCustody method, with any body, and a specified content type
+func NewHandOverEnvironmentCustodyRequestWithBody(server string, orgId OrgIdPathParam, handoffId openapi_types.UUID, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "orgId", orgId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "handoffId", handoffId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: "uuid"})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/orgs/%s/environment-custody-handoffs/%s", pathParam0, pathParam1)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPut, queryURL.String(), body)
 	if err != nil {
 		return nil, err
 	}
@@ -21524,6 +21709,24 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with PATCH /orgs/{orgId}/env-types/{envTypeId} (the `UpdateEnvironmentType` operationId).
 	UpdateEnvironmentTypeWithResponse(ctx context.Context, orgId OrgIdPathParam, envTypeId EnvTypeIdPathParam, body UpdateEnvironmentTypeJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateEnvironmentTypeResponse, error)
 
+	// HandOverEnvironmentCustodyWithBodyWithResponse Hand an Environment over to one Native Runner on its unchanged state configuration.
+	//
+	// Restricted to the Data Plane's admission identity, like Deployment admissions; another identity is refused with 403 deployment_admission_service_forbidden. A new hand-over rechecks that actor_id holds runner_write on the organization (403 plugin_actor_forbidden, 503 authorization_unavailable when IAM cannot answer). Repeating the identical request returns the stored record with 200 and replayed true without that recheck, so the Data Plane can learn the outcome of a hand-over it could not confirm. Under the Environment admission lock Core requires, in this order: an active Environment that is not yet Native-first, no unresolved Deployment admission or plugin dispatch, from_runner_uuid as the Environment's current Runner, Runner rules that select exactly the Runner of native_target, a native_target that passes the check the next Native admission runs, and the current Runner's state configuration digest equal to the target's. The first failed precondition refuses with 409 and one of the error codes already_handed_over_differently, environment_not_active, environment_already_native_first, environment_busy, plugin_operation_open, current_runner_differs, rules_do_not_select_target, target_not_qualified or state_configuration_differs. Otherwise Core advances the Environment admission epoch, records the hand-over, assigns the target Runner, makes the Environment Native-first and emits environment.updated, all in one transaction. The Native admission checks then start at this record. An Environment has at most one hand-over and none back. With dry_run every check runs and nothing is written.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /orgs/{orgId}/environment-custody-handoffs/{handoffId} (the `HandOverEnvironmentCustody` operationId).
+	HandOverEnvironmentCustodyWithBodyWithResponse(ctx context.Context, orgId OrgIdPathParam, handoffId openapi_types.UUID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*HandOverEnvironmentCustodyResponse, error)
+
+	// HandOverEnvironmentCustodyWithResponse Hand an Environment over to one Native Runner on its unchanged state configuration.
+	//
+	// Restricted to the Data Plane's admission identity, like Deployment admissions; another identity is refused with 403 deployment_admission_service_forbidden. A new hand-over rechecks that actor_id holds runner_write on the organization (403 plugin_actor_forbidden, 503 authorization_unavailable when IAM cannot answer). Repeating the identical request returns the stored record with 200 and replayed true without that recheck, so the Data Plane can learn the outcome of a hand-over it could not confirm. Under the Environment admission lock Core requires, in this order: an active Environment that is not yet Native-first, no unresolved Deployment admission or plugin dispatch, from_runner_uuid as the Environment's current Runner, Runner rules that select exactly the Runner of native_target, a native_target that passes the check the next Native admission runs, and the current Runner's state configuration digest equal to the target's. The first failed precondition refuses with 409 and one of the error codes already_handed_over_differently, environment_not_active, environment_already_native_first, environment_busy, plugin_operation_open, current_runner_differs, rules_do_not_select_target, target_not_qualified or state_configuration_differs. Otherwise Core advances the Environment admission epoch, records the hand-over, assigns the target Runner, makes the Environment Native-first and emits environment.updated, all in one transaction. The Native admission checks then start at this record. An Environment has at most one hand-over and none back. With dry_run every check runs and nothing is written.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /orgs/{orgId}/environment-custody-handoffs/{handoffId} (the `HandOverEnvironmentCustody` operationId).
+	HandOverEnvironmentCustodyWithResponse(ctx context.Context, orgId OrgIdPathParam, handoffId openapi_types.UUID, body HandOverEnvironmentCustodyJSONRequestBody, reqEditors ...RequestEditorFn) (*HandOverEnvironmentCustodyResponse, error)
+
 	// ListEnvironmentsInOrgWithResponse List environments in an organization
 	//
 	// Returns a wrapper object for the known response body format(s).
@@ -22801,7 +23004,7 @@ type ClientWithResponsesInterface interface {
 
 	// PushPluginPackageWithBodyWithResponse Register an immutable plugin package.
 	//
-	// Requires plugin_manager_write. Core validates the registration manifest; the digest names the package manifest that the plugin runtime verifies. Pushing the same digest with the same manifest again changes nothing. Every write is idempotent by key, requires the expected Plugin Manager revision and a reason, and writes one audit event in the same transaction.
+	// Requires plugin_manager_write. Core validates the registration manifest; the digest names the plugin manifest (plugin-manifest.json) that the plugin runtime verifies. With plugin_manifest, Core also checks those exact bytes against the digest and the registration manifest and refuses them with 400 plugin_package_manifest_invalid; a registration manifest Core refuses gives 400 plugin_manifest_invalid. Once a package of the plugin is registered with its plugin manifest, a new package without one is refused with 409 plugin_package_manifest_required. Pushing the same digest with the same manifest again changes nothing, except that it attaches a plugin_manifest to a package registered without one. The response shows has_plugin_manifest and never the bytes. Every write is idempotent by key, requires the expected Plugin Manager revision and a reason, and writes one audit event in the same transaction.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -22810,7 +23013,7 @@ type ClientWithResponsesInterface interface {
 
 	// PushPluginPackageWithResponse Register an immutable plugin package.
 	//
-	// Requires plugin_manager_write. Core validates the registration manifest; the digest names the package manifest that the plugin runtime verifies. Pushing the same digest with the same manifest again changes nothing. Every write is idempotent by key, requires the expected Plugin Manager revision and a reason, and writes one audit event in the same transaction.
+	// Requires plugin_manager_write. Core validates the registration manifest; the digest names the plugin manifest (plugin-manifest.json) that the plugin runtime verifies. With plugin_manifest, Core also checks those exact bytes against the digest and the registration manifest and refuses them with 400 plugin_package_manifest_invalid; a registration manifest Core refuses gives 400 plugin_manifest_invalid. Once a package of the plugin is registered with its plugin manifest, a new package without one is refused with 409 plugin_package_manifest_required. Pushing the same digest with the same manifest again changes nothing, except that it attaches a plugin_manifest to a package registered without one. The response shows has_plugin_manifest and never the bytes. Every write is idempotent by key, requires the expected Plugin Manager revision and a reason, and writes one audit event in the same transaction.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -24669,6 +24872,89 @@ func (r UpdateEnvironmentTypeResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r UpdateEnvironmentTypeResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type HandOverEnvironmentCustodyResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *EnvironmentCustodyHandoff
+	// JSON201 the response for an HTTP 201 `application/json` response
+	JSON201 *EnvironmentCustodyHandoff
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *N400BadRequest
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *N403Forbidden
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *N404NotFound
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *N409Conflict
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *N503ServiceUnavailable
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r HandOverEnvironmentCustodyResponse) GetJSON200() *EnvironmentCustodyHandoff {
+	return r.JSON200
+}
+
+// GetJSON201 returns the response for an HTTP 201 `application/json` response
+func (r HandOverEnvironmentCustodyResponse) GetJSON201() *EnvironmentCustodyHandoff {
+	return r.JSON201
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r HandOverEnvironmentCustodyResponse) GetJSON400() *N400BadRequest {
+	return r.JSON400
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r HandOverEnvironmentCustodyResponse) GetJSON403() *N403Forbidden {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r HandOverEnvironmentCustodyResponse) GetJSON404() *N404NotFound {
+	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r HandOverEnvironmentCustodyResponse) GetJSON409() *N409Conflict {
+	return r.JSON409
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r HandOverEnvironmentCustodyResponse) GetJSON503() *N503ServiceUnavailable {
+	return r.JSON503
+}
+
+// GetBody returns the raw response body bytes
+func (r HandOverEnvironmentCustodyResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r HandOverEnvironmentCustodyResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r HandOverEnvironmentCustodyResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r HandOverEnvironmentCustodyResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -32285,6 +32571,36 @@ func (c *ClientWithResponses) UpdateEnvironmentTypeWithResponse(ctx context.Cont
 	return ParseUpdateEnvironmentTypeResponse(rsp)
 }
 
+// HandOverEnvironmentCustodyWithBodyWithResponse Hand an Environment over to one Native Runner on its unchanged state configuration.
+//
+// Restricted to the Data Plane's admission identity, like Deployment admissions; another identity is refused with 403 deployment_admission_service_forbidden. A new hand-over rechecks that actor_id holds runner_write on the organization (403 plugin_actor_forbidden, 503 authorization_unavailable when IAM cannot answer). Repeating the identical request returns the stored record with 200 and replayed true without that recheck, so the Data Plane can learn the outcome of a hand-over it could not confirm. Under the Environment admission lock Core requires, in this order: an active Environment that is not yet Native-first, no unresolved Deployment admission or plugin dispatch, from_runner_uuid as the Environment's current Runner, Runner rules that select exactly the Runner of native_target, a native_target that passes the check the next Native admission runs, and the current Runner's state configuration digest equal to the target's. The first failed precondition refuses with 409 and one of the error codes already_handed_over_differently, environment_not_active, environment_already_native_first, environment_busy, plugin_operation_open, current_runner_differs, rules_do_not_select_target, target_not_qualified or state_configuration_differs. Otherwise Core advances the Environment admission epoch, records the hand-over, assigns the target Runner, makes the Environment Native-first and emits environment.updated, all in one transaction. The Native admission checks then start at this record. An Environment has at most one hand-over and none back. With dry_run every check runs and nothing is written.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /orgs/{orgId}/environment-custody-handoffs/{handoffId} (the `HandOverEnvironmentCustody` operationId).
+func (c *ClientWithResponses) HandOverEnvironmentCustodyWithBodyWithResponse(ctx context.Context, orgId OrgIdPathParam, handoffId openapi_types.UUID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*HandOverEnvironmentCustodyResponse, error) {
+	rsp, err := c.HandOverEnvironmentCustodyWithBody(ctx, orgId, handoffId, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseHandOverEnvironmentCustodyResponse(rsp)
+}
+
+// HandOverEnvironmentCustodyWithResponse Hand an Environment over to one Native Runner on its unchanged state configuration.
+//
+// Restricted to the Data Plane's admission identity, like Deployment admissions; another identity is refused with 403 deployment_admission_service_forbidden. A new hand-over rechecks that actor_id holds runner_write on the organization (403 plugin_actor_forbidden, 503 authorization_unavailable when IAM cannot answer). Repeating the identical request returns the stored record with 200 and replayed true without that recheck, so the Data Plane can learn the outcome of a hand-over it could not confirm. Under the Environment admission lock Core requires, in this order: an active Environment that is not yet Native-first, no unresolved Deployment admission or plugin dispatch, from_runner_uuid as the Environment's current Runner, Runner rules that select exactly the Runner of native_target, a native_target that passes the check the next Native admission runs, and the current Runner's state configuration digest equal to the target's. The first failed precondition refuses with 409 and one of the error codes already_handed_over_differently, environment_not_active, environment_already_native_first, environment_busy, plugin_operation_open, current_runner_differs, rules_do_not_select_target, target_not_qualified or state_configuration_differs. Otherwise Core advances the Environment admission epoch, records the hand-over, assigns the target Runner, makes the Environment Native-first and emits environment.updated, all in one transaction. The Native admission checks then start at this record. An Environment has at most one hand-over and none back. With dry_run every check runs and nothing is written.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /orgs/{orgId}/environment-custody-handoffs/{handoffId} (the `HandOverEnvironmentCustody` operationId).
+func (c *ClientWithResponses) HandOverEnvironmentCustodyWithResponse(ctx context.Context, orgId OrgIdPathParam, handoffId openapi_types.UUID, body HandOverEnvironmentCustodyJSONRequestBody, reqEditors ...RequestEditorFn) (*HandOverEnvironmentCustodyResponse, error) {
+	rsp, err := c.HandOverEnvironmentCustody(ctx, orgId, handoffId, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseHandOverEnvironmentCustodyResponse(rsp)
+}
+
 // ListEnvironmentsInOrgWithResponse List environments in an organization
 //
 // Returns a wrapper object for the known response body format(s).
@@ -34588,7 +34904,7 @@ func (c *ClientWithResponses) ListPluginPackagesWithResponse(ctx context.Context
 
 // PushPluginPackageWithBodyWithResponse Register an immutable plugin package.
 //
-// Requires plugin_manager_write. Core validates the registration manifest; the digest names the package manifest that the plugin runtime verifies. Pushing the same digest with the same manifest again changes nothing. Every write is idempotent by key, requires the expected Plugin Manager revision and a reason, and writes one audit event in the same transaction.
+// Requires plugin_manager_write. Core validates the registration manifest; the digest names the plugin manifest (plugin-manifest.json) that the plugin runtime verifies. With plugin_manifest, Core also checks those exact bytes against the digest and the registration manifest and refuses them with 400 plugin_package_manifest_invalid; a registration manifest Core refuses gives 400 plugin_manifest_invalid. Once a package of the plugin is registered with its plugin manifest, a new package without one is refused with 409 plugin_package_manifest_required. Pushing the same digest with the same manifest again changes nothing, except that it attaches a plugin_manifest to a package registered without one. The response shows has_plugin_manifest and never the bytes. Every write is idempotent by key, requires the expected Plugin Manager revision and a reason, and writes one audit event in the same transaction.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -34603,7 +34919,7 @@ func (c *ClientWithResponses) PushPluginPackageWithBodyWithResponse(ctx context.
 
 // PushPluginPackageWithResponse Register an immutable plugin package.
 //
-// Requires plugin_manager_write. Core validates the registration manifest; the digest names the package manifest that the plugin runtime verifies. Pushing the same digest with the same manifest again changes nothing. Every write is idempotent by key, requires the expected Plugin Manager revision and a reason, and writes one audit event in the same transaction.
+// Requires plugin_manager_write. Core validates the registration manifest; the digest names the plugin manifest (plugin-manifest.json) that the plugin runtime verifies. With plugin_manifest, Core also checks those exact bytes against the digest and the registration manifest and refuses them with 400 plugin_package_manifest_invalid; a registration manifest Core refuses gives 400 plugin_manifest_invalid. Once a package of the plugin is registered with its plugin manifest, a new package without one is refused with 409 plugin_package_manifest_required. Pushing the same digest with the same manifest again changes nothing, except that it attaches a plugin_manifest to a package registered without one. The response shows has_plugin_manifest and never the bytes. Every write is idempotent by key, requires the expected Plugin Manager revision and a reason, and writes one audit event in the same transaction.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -35990,6 +36306,74 @@ func ParseUpdateEnvironmentTypeResponse(rsp *http.Response) (*UpdateEnvironmentT
 			return nil, err
 		}
 		response.JSON404 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseHandOverEnvironmentCustodyResponse parses an HTTP response from a HandOverEnvironmentCustodyWithResponse call
+func ParseHandOverEnvironmentCustodyResponse(rsp *http.Response) (*HandOverEnvironmentCustodyResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &HandOverEnvironmentCustodyResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest EnvironmentCustodyHandoff
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 201:
+		var dest EnvironmentCustodyHandoff
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON201 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest N400BadRequest
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest N403Forbidden
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest N404NotFound
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest N409Conflict
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest N503ServiceUnavailable
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
 
 	}
 

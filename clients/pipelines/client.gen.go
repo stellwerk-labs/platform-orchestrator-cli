@@ -122,6 +122,7 @@ const (
 	BootstrapDatabase PipelineRecipeStepToolId = "bootstrap-database"
 	BootstrapLostAck  PipelineRecipeStepToolId = "bootstrap-lost-ack"
 	ResourcePolicy    PipelineRecipeStepToolId = "resource-policy"
+	StateGuard        PipelineRecipeStepToolId = "state-guard"
 	ValidateManifest  PipelineRecipeStepToolId = "validate-manifest"
 )
 
@@ -133,6 +134,8 @@ func (e PipelineRecipeStepToolId) Valid() bool {
 	case BootstrapLostAck:
 		return true
 	case ResourcePolicy:
+		return true
+	case StateGuard:
 		return true
 	case ValidateManifest:
 		return true

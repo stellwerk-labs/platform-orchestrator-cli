@@ -21,7 +21,7 @@ paths:
     post:
       operationId: pushPluginPackage
       summary: Register an immutable plugin package.
-      description: Requires plugin_manager_write. Core validates the registration manifest; the digest names the package manifest that the plugin runtime verifies. Pushing the same digest with the same manifest again changes nothing. Every write is idempotent by key, requires the expected Plugin Manager revision and a reason, and writes one audit event in the same transaction.
+      description: Requires plugin_manager_write. Core validates the registration manifest; the digest names the plugin manifest (plugin-manifest.json) that the plugin runtime verifies. With plugin_manifest, Core also checks those exact bytes against the digest and the registration manifest and refuses them with 400 plugin_package_manifest_invalid; a registration manifest Core refuses gives 400 plugin_manifest_invalid. Once a package of the plugin is registered with its plugin manifest, a new package without one is refused with 409 plugin_package_manifest_required. Pushing the same digest with the same manifest again changes nothing, except that it attaches a plugin_manifest to a package registered without one. The response shows has_plugin_manifest and never the bytes. Every write is idempotent by key, requires the expected Plugin Manager revision and a reason, and writes one audit event in the same transaction.
       tags: [Plugin Manager]
       security: [{userIdHeader: []}]
       parameters:
@@ -432,6 +432,53 @@ paths:
         '403': {$ref: '#/components/responses/403Forbidden'}
         '404': {$ref: '#/components/responses/404NotFound'}
         '409': {$ref: '#/components/responses/409Conflict'}
+  /orgs/{orgId}/environment-custody-handoffs/{handoffId}:
+    put:
+      operationId: handOverEnvironmentCustody
+      summary: Hand an Environment over to one Native Runner on its unchanged state configuration.
+      description: >-
+        Restricted to the Data Plane's admission identity, like Deployment admissions; another identity is refused
+        with 403 deployment_admission_service_forbidden. A new hand-over rechecks that actor_id holds runner_write on
+        the organization (403 plugin_actor_forbidden, 503 authorization_unavailable when IAM cannot answer).
+        Repeating the identical request returns the stored record with 200 and replayed true without that recheck,
+        so the Data Plane can learn the outcome of a hand-over it could not confirm. Under the Environment admission
+        lock Core requires, in this order: an active Environment that is not yet Native-first, no unresolved
+        Deployment admission or plugin dispatch, from_runner_uuid as the Environment's current Runner, Runner rules
+        that select exactly the Runner of native_target, a native_target that passes the check the next Native
+        admission runs, and the current Runner's state configuration digest equal to the target's. The first failed
+        precondition refuses with 409 and one of the error codes already_handed_over_differently,
+        environment_not_active, environment_already_native_first, environment_busy, plugin_operation_open,
+        current_runner_differs, rules_do_not_select_target, target_not_qualified or state_configuration_differs.
+        Otherwise Core advances the Environment admission epoch, records the hand-over, assigns the target Runner,
+        makes the Environment Native-first and emits environment.updated, all in one transaction. The Native
+        admission checks then start at this record. An Environment has at most one hand-over and none back. With
+        dry_run every check runs and nothing is written.
+      tags: [Deployment admissions]
+      security: [{userIdHeader: []}]
+      parameters:
+        - $ref: '#/components/parameters/orgIdPathParam'
+        - {name: handoffId, in: path, required: true, schema: {type: string, format: uuid}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/EnvironmentCustodyHandoffRequest'}
+      responses:
+        '200':
+          description: The stored record of an identical earlier request (replayed true), or the record a dry run would write (dry_run true).
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/EnvironmentCustodyHandoff'}
+        '201':
+          description: The hand-over is recorded.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/EnvironmentCustodyHandoff'}
+        '400': {$ref: '#/components/responses/400BadRequest'}
+        '403': {$ref: '#/components/responses/403Forbidden'}
+        '404': {$ref: '#/components/responses/404NotFound'}
+        '409': {$ref: '#/components/responses/409Conflict'}
+        '503': {$ref: '#/components/responses/503ServiceUnavailable'}
   /orgs/{orgId}/plugins/{pluginId}/projects/{projectUuid}/envs/{environmentUuid}/deployments/{deploymentId}/{materialKind}:
     get:
       operationId: getPluginDeploymentMaterial
@@ -4047,14 +4094,19 @@ components:
       properties:
         expected_revision: {type: integer, format: int64, minimum: 0}
         reason: {type: string, minLength: 1, maxLength: 1000}
-        manifest_sha256: {type: string, pattern: '^[0-9a-f]{64}$', description: SHA-256 of the package manifest the plugin runtime verifies.}
+        manifest_sha256: {type: string, pattern: '^[0-9a-f]{64}$', description: SHA-256 of the plugin manifest (plugin-manifest.json) the plugin runtime verifies.}
+        plugin_manifest:
+          type: string
+          format: byte
+          maxLength: 349528
+          description: 'Optional and write-only. The exact bytes of that plugin manifest, base64-encoded: at most 256 KiB, so at most 349528 characters. The request body of a push is limited to 2 MiB. Core refuses them when their SHA-256 is not manifest_sha256 or they exceed 256 KiB; when schemaVersion is not 1 or pluginId and pluginVersion are not the id and version of manifest; when the entitlement mode, features or limits differ from those of manifest; and when entitlement.trust, the licence trust the package brings for its plugin, is given without mode required, is not a valid trust document of its stated trust_class, or has an issuer whose plugin_ids is not exactly [pluginId].'
         manifest:
           type: object
           description: The registration manifest of the package (identity, migration generation, capabilities, operations, UI contribution, service grants, authorization policies, entitlement declaration). Unknown fields are rejected. migration_generation is the plugin-owned schema generation the package runs on, 0 or absent while the plugin owns no schema. Each capability is declared once and in the plugin's own namespace, as an object with id (plugin.<plugin ID>.<name> with a one-segment name of lowercase letters, digits and inner hyphens, at most 255 characters in all), display_name, description, category, level (read, write or manage) and scopes (organization, project, environment); each operation is declared once and none in Core's host namespace (core., iam.); the UI route_prefix is a slash followed by lowercase segments without a trailing slash, its only spelling.
           x-go-type: json.RawMessage
     PluginPackage:
       type: object
-      required: [manifest_sha256, plugin_id, version, manifest, created_at, created_by]
+      required: [manifest_sha256, plugin_id, version, manifest, has_plugin_manifest, created_at, created_by]
       properties:
         revision: {type: integer, format: int64, description: The Plugin Manager revision this response reflects.}
         manifest_sha256: {type: string}
@@ -4063,6 +4115,7 @@ components:
         manifest:
           type: object
           x-go-type: json.RawMessage
+        has_plugin_manifest: {type: boolean, description: 'Whether the package is registered with its plugin manifest. Core keeps the bytes and never returns them.'}
         created_at: {type: string, format: date-time}
         created_by: {type: string, format: uuid}
     PluginPackagePage:
@@ -4243,8 +4296,13 @@ components:
     PluginInstallationEntitlement:
       type: object
       description: Only when the served package requires a licence. Each enablement shows the grant that covers its organization.
-      required: [enabled_organizations]
+      required: [trust_source, enabled_organizations]
       properties:
+        trust_source:
+          type: string
+          enum: [package, operator_file]
+          x-enum-varnames: [PluginInstallationEntitlementTrustSourcePackage, PluginInstallationEntitlementTrustSourceOperatorFile]
+          description: "The trust Core verifies the installation's licences against: package while the served package's manifest brings licence trust, which then replaces the operator's trust file for this plugin, operator_file otherwise. A package trust of another class than Core's entitlement mode verifies no grant; they show untrusted."
         installation_grant: {$ref: '#/components/schemas/PluginEntitlementGrant'}
         enabled_organizations: {type: integer, minimum: 0, description: "The enabled enablements of the installation, which the installation-wide grant's organization_limit caps."}
     PluginEntitlementGrant:
@@ -4469,6 +4527,53 @@ components:
           maxItems: 1000
           uniqueItems: true
           items: {type: string, format: uuid}
+    EnvironmentCustodyHandoffRequest:
+      type: object
+      additionalProperties: false
+      required: [project_uuid, environment_uuid, from_runner_uuid, native_target, actor_id, reason]
+      properties:
+        project_uuid: {type: string, format: uuid}
+        environment_uuid: {type: string, format: uuid}
+        from_runner_uuid:
+          description: The Environment's current Runner as the Data Plane verified it.
+          type: string
+          format: uuid
+        native_target: {$ref: '#/components/schemas/NativeExecutionTargetReference'}
+        actor_id:
+          description: The user who asked for the hand-over and is its audit record.
+          type: string
+          format: uuid
+        reason: {type: string, minLength: 1, maxLength: 1000}
+        dry_run:
+          description: Run every check and write nothing.
+          type: boolean
+          default: false
+    EnvironmentCustodyHandoff:
+      type: object
+      additionalProperties: false
+      required: [handoff_id, project_uuid, environment_uuid, from_runner_id, from_runner_uuid, native_target, actor_id, reason, replayed, dry_run]
+      properties:
+        handoff_id: {type: string, format: uuid}
+        project_uuid: {type: string, format: uuid}
+        environment_uuid: {type: string, format: uuid}
+        from_runner_id: {type: string}
+        from_runner_uuid: {type: string, format: uuid}
+        native_target: {$ref: '#/components/schemas/NativeExecutionTargetReference'}
+        actor_id: {type: string, format: uuid}
+        reason: {type: string}
+        admission_epoch:
+          description: The Environment admission epoch the hand-over advanced to. Omitted for a dry run.
+          type: integer
+          format: int64
+          minimum: 1
+        created_at:
+          description: Omitted for a dry run.
+          type: string
+          format: date-time
+        replayed:
+          description: True when this is the stored record of an identical earlier request.
+          type: boolean
+        dry_run: {type: boolean}
     NativeAdmissionWatermark:
       description: Latest Core-checked non-absent Native admission known by the Data Plane. Omitted only for the first Native admission or historical legacy requests; it is not a state-head identifier.
       type: object

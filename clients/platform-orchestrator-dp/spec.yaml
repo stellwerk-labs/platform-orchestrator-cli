@@ -96,6 +96,92 @@ paths:
         '403': {$ref: '#/components/responses/403Forbidden'}
         '404': {$ref: '#/components/responses/404NotFound'}
         '409': {$ref: '#/components/responses/409Conflict'}
+  /orgs/{orgId}/projects/{projectId}/envs/{envId}/hand-over-runner:
+    get:
+      operationId: getEnvironmentRunnerHandoff
+      tags: [Deployment]
+      summary: Read the Environment's hand-over to a Native Runner.
+      description: >-
+        Requires deployment_read on the Environment. Answers the hand-over record. With state prepared, every
+        Deployment of the Environment is refused until the hand-over to runner_id is repeated or aborted; with state
+        committed, the Environment deploys only through runner_id. replayed and dry_run are false. 404 when the
+        Environment has no hand-over.
+      security: [{userIdHeader: []}]
+      parameters:
+        - $ref: '#/components/parameters/orgIdPathParam'
+        - {name: projectId, in: path, required: true, schema: {type: string}}
+        - {name: envId, in: path, required: true, schema: {type: string}}
+      responses:
+        '200':
+          description: The Environment's hand-over.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/EnvironmentHandoff'}
+        '401': {$ref: '#/components/responses/401Unauthorized'}
+        '403': {$ref: '#/components/responses/403Forbidden'}
+        '404': {$ref: '#/components/responses/404NotFound'}
+    post:
+      operationId: handOverEnvironmentRunner
+      tags: [Deployment]
+      summary: Hand an Environment over to one Native Runner on its unchanged state configuration.
+      description: >-
+        Requires runner_write on the organization and an attributable user; the system user and organization tokens
+        are refused. Attesting stopped writers additionally requires deployment.outcome.acknowledge on the
+        Environment. The Data Plane requires a qualified Native target Runner that announces state.guard.v1 and an
+        Environment with a current Runner, before anything else, and then, under the Environment lock: nothing
+        executing, leased, queued, unsettled or fenced, no Deployment admission unsettled with Core, a state
+        Deployment written by the Environment's current Runner, and Runner stop proof for every earlier state-writing
+        Deployment, or for a terminal one past its dispatch window attest_legacy_writers_stopped. It then records the
+        hand-over as prepared, which refuses every new Deployment of the Environment, and asks Core to commit it.
+        Core rechecks the actor and its own preconditions, among them that the Runner rules select exactly the target.
+        On commit the Environment deploys only through the target and never again through a job Runner. A refusal
+        lists every Data Plane blocker but only Core's first failed precondition, so clearing one can reveal the next
+        and several dry runs may be needed; a refusal of the target or the current Runner stops before the lock checks
+        and Core. When the outcome is unknown the Environment stays fenced (503
+        handoff_outcome_unknown); repeating the hand-over to the same Runner, by any user allowed to make it, sends the
+        stored request to Core again and learns its answer. A repetition of a recorded hand-over, a dry run too, uses
+        the stored request: its own reason and actor are ignored, and the answer shows the original ones. With
+        dry_run nothing is written: a new hand-over with a usable target runs every check on both sides, a prepared one asks Core whether
+        repeating it would commit. An Environment has at most one hand-over and none back.
+      security: [{userIdHeader: []}]
+      parameters:
+        - $ref: '#/components/parameters/orgIdPathParam'
+        - {name: projectId, in: path, required: true, schema: {type: string}}
+        - {name: envId, in: path, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/EnvironmentHandoffRequest'}
+      responses:
+        '200':
+          description: The hand-over to this Runner an earlier request committed (replayed true), or the hand-over a dry run would record (dry_run true).
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/EnvironmentHandoff'}
+        '201':
+          description: This request committed the hand-over on both sides, also one an earlier request had prepared.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/EnvironmentHandoff'}
+        '400': {$ref: '#/components/responses/400BadRequest'}
+        '401': {$ref: '#/components/responses/401Unauthorized'}
+        '403': {$ref: '#/components/responses/403Forbidden'}
+        '404': {$ref: '#/components/responses/404NotFound'}
+        '409':
+          description: The hand-over is refused; nothing is recorded.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/EnvironmentHandoffRefusal'}
+        '503':
+          description: >-
+            error deployment_admission_unavailable: Core could not be asked and nothing is prepared; retry after
+            recovery. error handoff_outcome_unknown: the hand-over is prepared and fences the Environment, but its
+            outcome is not recorded, because Core did not answer or the Data Plane could not record Core's answer;
+            repeating the hand-over without dry_run finishes or clears it.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
   /orgs/{orgId}/deployments/{deploymentId}/pipeline/actions/apply-plan:
     post:
       operationId: applyDeploymentPipelinePlan
@@ -394,8 +480,9 @@ paths:
         diff may still change.
 
         Conflicts carry a stable error code: `environment_busy`, `deployment_queue_full`, `outcome_unreconciled` (a failed
-        plugin-dispatched Deployment awaits acknowledgement of its outcome), `environment_deleting` and
-        `deployment_base_changed`. Other conflicts keep the code `HTTP-409`.
+        plugin-dispatched Deployment awaits acknowledgement of its outcome), `environment_deleting`,
+        `deployment_base_changed` and `job_runner_retired` (job Runners are retired and the Environment still uses one;
+        hand it over to a native agent). Other conflicts keep the code `HTTP-409`.
       security:
         - userIdHeader: []
       parameters:
@@ -459,8 +546,9 @@ paths:
         diff may still change.
 
         Conflicts carry a stable error code: `environment_busy`, `deployment_queue_full`, `outcome_unreconciled` (a failed
-        plugin-dispatched Deployment awaits acknowledgement of its outcome), `environment_deleting` and
-        `deployment_base_changed`. Other conflicts keep the code `HTTP-409`.
+        plugin-dispatched Deployment awaits acknowledgement of its outcome), `environment_deleting`,
+        `deployment_base_changed` and `job_runner_retired` (job Runners are retired and the Environment still uses one;
+        hand it over to a native agent). Other conflicts keep the code `HTTP-409`.
       security:
         - userIdHeader: []
       parameters:
@@ -1998,6 +2086,117 @@ components:
           type: boolean
           description: True when this identical acknowledgement had already been recorded.
 
+    EnvironmentHandoffRequest:
+      type: object
+      additionalProperties: false
+      required: [runner_id, reason]
+      properties:
+        runner_id:
+          description: The Native Runner that takes over the Environment's state. The Runner rules must select it.
+          type: string
+          minLength: 1
+        reason:
+          description: >-
+            Recorded with the hand-over. Repeating a recorded hand-over ignores this request's reason and answers the
+            original one.
+          type: string
+          minLength: 1
+          maxLength: 1000
+        attest_legacy_writers_stopped:
+          description: >-
+            Attest that every earlier state-writing Deployment without Runner stop proof has stopped. Accepted only for
+            terminal Deployments whose dispatch window has closed; the hand-over records which ones. Requires
+            deployment.outcome.acknowledge on the Environment.
+          type: boolean
+          default: false
+        dry_run:
+          description: Run every check and write nothing.
+          type: boolean
+          default: false
+
+    EnvironmentHandoff:
+      type: object
+      additionalProperties: false
+      required: [handoff_id, environment_uuid, from_runner_id, runner_id, attested_deployment_ids, actor_id, reason, replayed, dry_run]
+      properties:
+        handoff_id:
+          description: Derived from the organization, the Environment and the target Runner, so a retry names the same hand-over.
+          type: string
+          format: uuid
+        environment_uuid: {type: string, format: uuid}
+        from_runner_id: {type: string}
+        runner_id: {type: string}
+        anchor_deployment_id:
+          description: The state Deployment the target continues from. Omitted when the Environment had none.
+          type: string
+          format: uuid
+        attested_deployment_ids:
+          type: array
+          items: {type: string, format: uuid}
+        actor_id: {type: string, format: uuid}
+        reason: {type: string}
+        state:
+          description: >-
+            prepared while Core has not confirmed the hand-over; every Deployment of the Environment is refused then.
+            committed once both sides recorded it. Omitted only for the dry run of a new hand-over, which records
+            nothing.
+          type: string
+          enum: [prepared, committed]
+          x-enum-varnames: [EnvironmentHandoffStatePrepared, EnvironmentHandoffStateCommitted]
+        core_epoch:
+          description: The Environment admission epoch Core's commit advanced to. Omitted until committed.
+          type: integer
+          format: int64
+          minimum: 1
+        created_at:
+          description: When the Data Plane prepared the hand-over. Omitted when state is.
+          type: string
+          format: date-time
+        replayed:
+          description: True when an earlier request had already committed this hand-over.
+          type: boolean
+        dry_run:
+          description: >-
+            True for a dry run. A dry run over a prepared hand-over answers that record with state prepared, after Core
+            checked that repeating it would commit.
+          type: boolean
+
+    EnvironmentHandoffRefusal:
+      description: A standard error whose code is the first blocker's; details lists every blocker.
+      type: object
+      required: [error, message, details]
+      properties:
+        error: {type: string, example: environment_busy}
+        message: {type: string}
+        details:
+          type: object
+          required: [blockers]
+          properties:
+            blockers:
+              description: >-
+                The Data Plane's blockers in check order, then Core's first failed precondition. Codes:
+                already_handed_over_differently, target_not_qualified, target_without_state_guard (the target agent
+                does not announce state.guard.v1), current_runner_differs, environment_busy,
+                outcome_unreconciled (a failed Deployment or observation with an unknown outcome fences the
+                Environment; acknowledging its outcome lifts it), runner_stop_unproven (an earlier state-writing
+                Deployment has no Runner stop proof; attest_legacy_writers_stopped covers it once its dispatch window
+                closed) and Core's environment_not_active, environment_already_native_first, plugin_operation_open,
+                rules_do_not_select_target, state_configuration_differs and plugin_actor_forbidden, which refuses the
+                actor who prepared the hand-over.
+              type: array
+              items: {$ref: '#/components/schemas/EnvironmentHandoffBlocker'}
+
+    EnvironmentHandoffBlocker:
+      type: object
+      required: [code, message]
+      properties:
+        code: {type: string}
+        message: {type: string}
+        deployment_id:
+          description: The Deployment the blocker is about, if any.
+          type: string
+          format: uuid
+
     DeploymentSummary:
       description: Summary information for a deployment, more information can be retrieved through the GetDeployment APIs.
       type: object
@@ -2193,8 +2392,8 @@ components:
           type: string
           description: |
             Why the item was cancelled, expired or rejected, for example `cancelled`, `expired`, `environment_deleting`,
-            `outcome_unreconciled`, `deployment_base_changed`, `previous_deployment_failed`, `pin_protection` or
-            `actor_forbidden`.
+            `outcome_unreconciled`, `deployment_base_changed`, `job_runner_retired`, `previous_deployment_failed`,
+            `pin_protection` or `actor_forbidden`.
         reason_message:
           type: string
         reason_deployment_id:

@@ -5,14 +5,14 @@ anonymous HTTP readback. It is the input of the existing pinned official client
 generator. This records public source provenance, not a released client or server.
 
 - Repository: `stellwerk-labs/platform-orchestrator-cp`
-- Commit: `6b133551f03fe48130b8bf9974f77b19c614271c`
+- Commit: `3c3207e1eb3bc87480be46d4f719f1997842e92f`
 - Qualification: `public-source`
 - File: `openapi/pipelines.yaml`
-- Git blob: `a1feed1bfd33786b129654954acd3c41a3bd6b9e`
-- File SHA-256: `629867b8e7b1f20080ef6de9ecb003755846b4add3bf4c00d5f98569ea76299f`
-- Public URL: `https://raw.githubusercontent.com/stellwerk-labs/platform-orchestrator-cp/6b133551f03fe48130b8bf9974f77b19c614271c/openapi/pipelines.yaml`
+- Git blob: `775ccc30516c40f9a5a2490e58289e282a023ade`
+- File SHA-256: `633c836f50e3b348a79fa3e1be76ac2d798ab4160fede99e69f99f0bf3ddc565`
+- Public URL: `https://raw.githubusercontent.com/stellwerk-labs/platform-orchestrator-cp/3c3207e1eb3bc87480be46d4f719f1997842e92f/openapi/pipelines.yaml`
 
-This is Core's separate canonical pipeline authoring, publication, directional defaults and environment eligibility contract. The contract bytes are unchanged from the prior locally qualified snapshot.
+This is Core's separate canonical pipeline authoring, publication, directional defaults and environment eligibility contract. The contract includes the state-guard tool for operator-authored apply recipes.
 
 Regenerate through the existing repository toolchain. Normal source verification
 fetches this public revision with every local source override unset. Do not
