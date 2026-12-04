@@ -1,17 +1,43 @@
 package command
 
 import (
+	"encoding/json"
 	"net/http"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
 
 	iam "github.com/stellwerk-labs/platform-orchestrator-cli/clients/platform-orchestrator-iam"
 	"github.com/stellwerk-labs/platform-orchestrator-cli/internal/ref"
 )
+
+func TestCreateServiceUserPreservesExplicitRoleAssignments(t *testing.T) {
+	for _, scenario := range []struct {
+		name, input, roles string
+	}{
+		{name: "default Admin", input: `{"display_name":"fixture","expiry_in_days":30}`},
+		{name: "no roles", input: `{"display_name":"fixture","expiry_in_days":30,"roles":[]}`, roles: "[]"},
+		{name: "explicit role", input: `{"display_name":"fixture","expiry_in_days":30,"roles":[{"id":"01234567-89ab-cdef-0123-456789abcdef"}]}`, roles: `[{"id":"01234567-89ab-cdef-0123-456789abcdef"}]`},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			cmd := &cobra.Command{}
+			cmd.Flags().String(createUpdateCmdSetJsonFlag, scenario.input, "")
+			body, err := readSetFlagsIntoType[iam.ServiceUserCreateBody](cmd)
+			require.NoError(t, err)
+			request, err := iam.NewCreateServiceUserRequest("https://api.example.test", "fixture", *body)
+			require.NoError(t, err)
+			defer request.Body.Close() //nolint:errcheck
+			var fields map[string]json.RawMessage
+			require.NoError(t, json.NewDecoder(request.Body).Decode(&fields))
+			require.Equal(t, scenario.roles, string(fields["roles"]))
+		})
+	}
+}
 
 const (
 	serviceUserCommandName = "service-user"

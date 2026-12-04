@@ -200,3 +200,8 @@ Fresh independent first-green integration review approved the merge (4 concepts,
 
 - Added manifest presence and trust source to human-readable output. Plans can use externally supplied backend and UI TLS Secrets, with fresh unskippable preflight checks before apply writes. Recovery text distinguishes the first install from a failed upgrade. See `DECISIONS.md` and `LEARNINGS.md`.
 - Focused plan/apply and read tests passed with both existing Drift and Rollouts chart archives, along with printer tests, local build, formatting and CI-pinned golangci-lint 2.11.4. The real Helm argument test passed with local Helm 4.3.2. The CLI CI workflow pins Helm 4.3.0.
+
+
+## 2026-12-04: Service-user role inputs
+
+- Updated command help and exercised actual request serialization for omitted, empty and explicit role lists. The focused service-user tests and CI-pinned golangci-lint 2.11.4 passed. See `DECISIONS.md` and `LEARNINGS.md`.

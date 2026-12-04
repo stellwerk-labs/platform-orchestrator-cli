@@ -118,3 +118,8 @@ The DP v4.5.0-rc.5 public tag matches9f058eb exactly. An existing public tag est
 
 - Helm replaces an overridden `runtime.pluginSecretFiles` list in full. Preflight must use the effective list and require the chart's TLS mount and file names. An empty reviewed UI Secret name also replaces the chart default.
 - The hosted CLI tests need a real Helm binary for argument validation. CI now pins the same Helm version and setup action as the chart repo.
+
+
+## 2026-12-04: Service-user role inputs
+
+- The parsed empty array remains distinguishable from omission in the generated HTTP body.

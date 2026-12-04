@@ -210,3 +210,8 @@ Integrate the signed preceding CLI v2.6.0-rc.2 tag at53909c5 with a normal merge
 - Omitting `--plugin-ca-issuer` uses the chart's backend TLS Secret. An explicitly empty `--ui-issuer=` uses the UI Gateway's TLS Secret. Omission of the UI flag still discovers the issuer of the Console certificate when the chart runs its own Gateway.
 - Preflight reads Secret names from the pinned chart and reviewed site values. External TLS Secret failures block apply even with `--skip-check`. Both backend and UI retain HTTPS, and Core still verifies the plugin backend against its configured CA.
 - Show manifest presence in the package table and the reported licence trust source in the installation status. Helm recovery advice follows the recorded operation, with uninstall guidance for an interrupted first install without a good revision.
+
+
+## 2026-12-04: Service-user role inputs
+
+- Explain the IAM default in service-user help and recommend specific roles and scopes.
