@@ -108,3 +108,8 @@ table output test catches a missing entry.
 - A clean release-note candidate can intentionally precede generated API pin updates. CLI `c0dd174` cannot compile its already-present hand-over/plugin features against its old snapshots. Refresh independently from frozen source commits rather than copying another session's dirty generated files.
 - Pipeline authoring has its own `clients/pipelines` contract. Refreshing only the large CP and DP clients leaves its state-guard enum stale; the final reviewer caught this, and the authoring snapshot was regenerated from public CP rc.3.
 - Set Cobra `SilenceUsage` before input validation so invalid authority does not emit usage into machine-readable stdout. Wire tests with real generated clients cover exact JSON/headers and lost-response retry; domain authorization, persistence and Runner execution remain service-suite responsibilities.
+
+
+## Actual preceding RC integration,2026-12-04
+
+The DP v4.5.0-rc.5 public tag matches9f058eb exactly. An existing public tag establishes immutable source availability, separately from a still-running image/CLI publisher.

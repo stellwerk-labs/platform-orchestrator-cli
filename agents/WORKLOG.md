@@ -188,3 +188,10 @@ stays uncommitted. No push, no PR, no remote operation.
 - Remaining qualification: compare/merge the actual preceding CLI rc.2 tag once present, replace local DP qualification with anonymous immutable public readback once it exists, and run combined installed/native-site acceptance during the final RC qualification. No publication or installed-site proof is claimed here.
 
 - Local commit sequence: `0341f3a` (`build(api): refresh frozen candidate contracts and pipeline tools`) records only the independent existing-client contract refresh. The following behavior commit records controls, selectors, operator commands, docs/tests, the narrow retirement client and these notes. Both require signed local history and neither is publication. The actual preceding CLI `v2.6.0-rc.2` tag reconciliation and DP anonymous public-consumer qualification remain required.
+
+
+## Actual preceding RC integration,2026-12-04
+
+2026-12-04 continuation: verified public signed CP/DP/Console/CLI tag objects and ancestry, merged actual preceding CLI cut53909c5. makegenerate produced no tracked drift. makecheck-api-specs with CP_SPEC_PATH,DP_SPEC_PATH,PIPELINES_SPEC_PATH removed passed against public immutable sources. Targeted command tests with race, provenance negatives, build and pinnedCI lint passed. No public/WX1 effects; no train checkout or sharedrelease state changes. Fresh integration review in progress.
+
+Fresh independent first-green integration review approved the merge (4 concepts, no blockers). The3 provenance resolutions equal the signed predecessor tag; actual spec/client bytes and our features are retained. The DP snapshot now has public-source provenance with no local override.

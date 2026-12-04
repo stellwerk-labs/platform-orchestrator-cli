@@ -199,3 +199,8 @@ environment. The table shows id, state, both Runners, anchor, creation, actor
 - Reads stay under `octl get`; controls and Plan actions stay under `octl deployments`. `get pipeline-choices` uses the Data Plane catalogue instead of Core's publication-only choices.
 - Revoke workload bindings explicitly by binding UUID. Purge does not revoke automatically and the principal remains. Expose the retirement inventory read only through the existing supplementary Core contract.
 - Start from immutable clean candidate `c0dd174` while the preceding train finishes. Independently regenerate CP and pipeline authoring contracts from public CP `3c3207e`; DP contract is frozen local candidate `9f058eb`, explicitly requiring `DP_SPEC_PATH` until public qualification. Compare/merge the actual CLI rc.2 tag when it exists, without rewriting history or touching the train checkout.
+
+
+## Actual preceding RC integration,2026-12-04
+
+Integrate the signed preceding CLI v2.6.0-rc.2 tag at53909c5 with a normal merge, retaining existing history. Resolve only3 SOURCE.md conflicts to the published tag; spec and generated-client bytes are already identical. Keep the platform-settings client/checker extension.

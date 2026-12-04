@@ -12,7 +12,7 @@ generator. This records public source provenance, not a released client or serve
 - File SHA-256: `633c836f50e3b348a79fa3e1be76ac2d798ab4160fede99e69f99f0bf3ddc565`
 - Public URL: `https://raw.githubusercontent.com/stellwerk-labs/platform-orchestrator-cp/3c3207e1eb3bc87480be46d4f719f1997842e92f/openapi/pipelines.yaml`
 
-This is Core's separate canonical pipeline authoring, publication, directional defaults and environment eligibility contract. The contract includes the state-guard tool for operator-authored apply recipes.
+This is Core's separate canonical pipeline authoring, publication, directional defaults and environment eligibility contract at Control Plane `v4.2.0-rc.3`. To the previous public contract it adds the tool `state-guard`.
 
 Regenerate through the existing repository toolchain. Normal source verification
 fetches this public revision with every local source override unset. Do not
