@@ -5,14 +5,14 @@ anonymous HTTP readback. It is the input of the existing pinned official client
 generator. This records public source provenance, not a released client or server.
 
 - Repository: `stellwerk-labs/platform-orchestrator-dp`
-- Commit: `e31b51422403c7b1aee3ee033bb645a304009b94`
+- Commit: `9f058ebf135ca590173402ea87186b28088c902f`
 - Qualification: `public-source`
 - File: `openapi/spec.yaml`
-- Git blob: `5d3a805e0b742fda21026e5af9cee7aa532696ab`
-- File SHA-256: `43a4ad79fc8e1ad2f8dcc8410c3eb6e884f829325f9c18abecfcc5e55885dfef`
-- Public URL: `https://raw.githubusercontent.com/stellwerk-labs/platform-orchestrator-dp/e31b51422403c7b1aee3ee033bb645a304009b94/openapi/spec.yaml`
+- Git blob: `29a1026b16375feb8e3a2af9eed6b801a3496e67`
+- File SHA-256: `8f1084d17cfd691d720802acfddc287692d646a31b97b4335bff44052ae9bf8d`
+- Public URL: `https://raw.githubusercontent.com/stellwerk-labs/platform-orchestrator-dp/9f058ebf135ca590173402ea87186b28088c902f/openapi/spec.yaml`
 
-The public canonical contract includes deployment pipeline controls, phase-log selectors and observation metadata. Source availability and generated client checks are separate from server/runtime qualification.
+This is the contract of Data Plane `v4.5.0-rc.5`. To the previous public contract it adds the hand-over of an Environment to an agent Runner and its read, the retirement of job Runners in the Deployment settings with the list of Deployments that may still run on a job Runner, and the refusals they introduce. Source availability and generated client checks are separate from server/runtime qualification.
 
 Regenerate through the existing repository toolchain. Normal source verification
 fetches this public revision with every local source override unset. Do not
