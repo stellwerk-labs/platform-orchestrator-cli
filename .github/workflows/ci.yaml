@@ -277,6 +277,11 @@ jobs:
       - name: Check known Go vulnerabilities
         run: sh scripts/check-go-security.sh
 
+      - name: Set up Helm for the installer tests
+        uses: azure/setup-helm@59b1c81c6280f5abebb1fb1bc585696daa7dfb42 # v5
+        with:
+          version: v4.3.0
+
       - name: Test
         run: go tool gotestsum --format github-actions
 
