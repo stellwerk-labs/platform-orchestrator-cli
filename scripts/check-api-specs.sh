@@ -91,3 +91,7 @@ check_spec stellwerk-labs/platform-orchestrator-dp "$dp_revision" clients/platfo
 check_spec stellwerk-labs/platform-orchestrator-iam "$iam_revision" clients/platform-orchestrator-iam/spec.yaml
 
 check_spec stellwerk-labs/platform-orchestrator-cp "$pipeline_revision" clients/pipelines/spec.yaml "${PIPELINES_SPEC_PATH:-}" openapi/pipelines.yaml
+
+settings_revision="$(source_value clients/platformsettings/SOURCE.md Commit)"
+check_spec_sha clients/platformsettings/spec.yaml "$(source_value clients/platformsettings/SOURCE.md 'File SHA-256')" "Platform settings contract"
+check_spec stellwerk-labs/platform-orchestrator-cp "$settings_revision" clients/platformsettings/spec.yaml "" openapi/installation-maintenance.yaml

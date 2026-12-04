@@ -191,3 +191,11 @@ fails like every other `get`, with exit 1, and the CLI appends the server messag
 because the Data Plane answers `HTTP-404` both for no hand-over and for a missing
 environment. The table shows id, state, both Runners, anchor, creation, actor
 (who fenced the environment) and reason; the Core epoch stays in `-o yaml`.
+
+## 2026-12-04: final RC native pipeline operations
+
+- Preserve `--pipeline-version PUBLISHED_UUID` and add `BUILTIN_ID@VERSION`, for example `default@1`. The Data Plane owns eligibility and policy; the CLI only validates selector syntax. Published UUIDs never take `@VERSION`, so publication retirement/identity checks stay in place.
+- Mutations require caller-owned `--request-key`. Approval/denial require the exact reviewed subject; repair requires the observed failed step and revision. Never fetch and approve the latest subject automatically. Pending control receipts are not completion or stopped effects; explicit receipt reads preserve uncertainty.
+- Reads stay under `octl get`; controls and Plan actions stay under `octl deployments`. `get pipeline-choices` uses the Data Plane catalogue instead of Core's publication-only choices.
+- Revoke workload bindings explicitly by binding UUID. Purge does not revoke automatically and the principal remains. Expose the retirement inventory read only through the existing supplementary Core contract.
+- Start from immutable clean candidate `c0dd174` while the preceding train finishes. Independently regenerate CP and pipeline authoring contracts from public CP `3c3207e`; DP contract is frozen local candidate `9f058eb`, explicitly requiring `DP_SPEC_PATH` until public qualification. Compare/merge the actual CLI rc.2 tag when it exists, without rewriting history or touching the train checkout.

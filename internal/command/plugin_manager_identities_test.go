@@ -250,7 +250,7 @@ func TestCreateIdentitiesRefusesTheBindingOfAnotherWorkload(t *testing.T) {
 	binding := fixture.iam.bindings[0].Id.String()
 	require.EqualError(t, err, "IAM binds installation "+id+" to the ServiceAccount "+pmTestNamespace+"/"+pmTestAccount+" with tokens of issuer "+pmTestIssuer+" for audience "+pmTestAudience+
 		", not to the ServiceAccount other-plugins/"+pmTestAccount+" with tokens of issuer "+pmTestIssuer+" for audience "+pmTestAudience+
-		"; revoke binding "+binding+" in IAM (DELETE /plugin-workload-bindings/"+binding+") and run the command again")
+		"; revoke it with 'octl delete plugin-workload-binding "+binding+"' and run the command again")
 	require.Equal(t, []string{"GET " + pmIamBindings}, fixture.iam.requestLines(), "IAM creates nothing")
 	require.Nil(t, fixture.installations[0].ServiceUserId)
 }
@@ -263,7 +263,7 @@ func TestCreateIdentitiesRefusesAnInstallationBoundToAnOrganizationServiceUser(t
 	require.NoError(t, err, "a new binding is always created by the platform")
 
 	_, _, err = pmRun(ctx, pmIdentityArgs(id)...)
-	require.ErrorContains(t, err, "IAM binds installation "+id+" to service user "+fixture.iam.bindings[0].ServiceUserId.String()+" of an organization; revoke binding "+fixture.iam.bindings[0].Id.String()+" in IAM")
+	require.ErrorContains(t, err, "IAM binds installation "+id+" to service user "+fixture.iam.bindings[0].ServiceUserId.String()+" of an organization; revoke it with 'octl delete plugin-workload-binding "+fixture.iam.bindings[0].Id.String()+"'")
 }
 
 func TestPluginManagerNamesTheNextStepForEveryCoreRefusal(t *testing.T) {

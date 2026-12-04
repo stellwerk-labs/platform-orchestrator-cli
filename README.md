@@ -109,6 +109,9 @@ its existing raw-output behavior. Encrypted log responses are never formatted.
 
 ## Environment hand-over to a Native Runner
 
+For native pipeline controls, saved Plans, exact builtin selection and operator
+commands, see [Pipeline operations](docs/pipeline-operations.md).
+
 A Native Runner (agent) cannot deploy an environment that a job Runner deployed.
 `octl environments hand-over-runner` moves one environment to one Native Runner
 on the same state configuration. It cannot be undone: there is no hand-back, and

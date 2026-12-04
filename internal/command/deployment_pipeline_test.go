@@ -66,3 +66,33 @@ func TestDeploymentPipelineFlagOnAllSharedEntrypoints(t *testing.T) {
 		require.Error(t, err)
 	}
 }
+
+func TestBuiltinDeploymentPipelineSelection(t *testing.T) {
+	for _, test := range []struct {
+		value string
+		id    string
+		ver   int
+	}{
+		{"default@1", "default", 1},
+		{"default@2", "default", 2},
+		{"reviewed@1", "reviewed", 1},
+	} {
+		t.Run(test.value, func(t *testing.T) {
+			cmd := &cobra.Command{}
+			cmd.Flags().String(deployCmdPipelineVersionFlag, "", "")
+			require.NoError(t, cmd.Flags().Set(deployCmdPipelineVersionFlag, test.value))
+			selection, err := deploymentPipelineFromFlag(cmd, "org", deploymentPipelineTestProject)
+			require.NoError(t, err)
+			require.Equal(t, &dp.DeploymentPipelineSelection{Id: test.id, Version: test.ver}, selection)
+		})
+	}
+	for _, value := range []string{"default@0", "default@-1", "default@", "@1", "default@x", "default@1@2", "default with spaces@1", uuid.NewString() + "@1"} {
+		t.Run(value, func(t *testing.T) {
+			cmd := &cobra.Command{}
+			cmd.Flags().String(deployCmdPipelineVersionFlag, "", "")
+			require.NoError(t, cmd.Flags().Set(deployCmdPipelineVersionFlag, value))
+			_, err := deploymentPipelineFromFlag(cmd, "org", deploymentPipelineTestProject)
+			require.Error(t, err)
+		})
+	}
+}

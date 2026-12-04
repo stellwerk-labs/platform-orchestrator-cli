@@ -20,6 +20,7 @@ import (
 	cp "github.com/stellwerk-labs/platform-orchestrator-cli/clients/platform-orchestrator-cp"
 	dp "github.com/stellwerk-labs/platform-orchestrator-cli/clients/platform-orchestrator-dp"
 	iam "github.com/stellwerk-labs/platform-orchestrator-cli/clients/platform-orchestrator-iam"
+	"github.com/stellwerk-labs/platform-orchestrator-cli/clients/platformsettings"
 	"github.com/stellwerk-labs/platform-orchestrator-cli/internal/config"
 	"github.com/stellwerk-labs/platform-orchestrator-cli/internal/printer"
 )
@@ -32,6 +33,7 @@ const (
 	CAFileEnvVar              = "PO_CA_FILE"
 
 	PipelineClientContextKey contextKey = "pipeline-client"
+	SettingsClientContextKey contextKey = "settings-client"
 	CpClientContextKey       contextKey = "cp-client"
 	DpClientContextKey       contextKey = "dp-client"
 	IamClientContextKey      contextKey = "iam-client"
@@ -43,6 +45,14 @@ func MustPipelineClient(ctx context.Context) pipelines.ClientWithResponsesInterf
 	client, ok := ctx.Value(PipelineClientContextKey).(pipelines.ClientWithResponsesInterface)
 	if !ok {
 		panic("no pipeline client in context")
+	}
+	return client
+}
+
+func MustSettingsClient(ctx context.Context) platformsettings.ClientWithResponsesInterface {
+	client, ok := ctx.Value(SettingsClientContextKey).(platformsettings.ClientWithResponsesInterface)
+	if !ok {
+		panic("no settings client in context")
 	}
 	return client
 }
@@ -209,6 +219,11 @@ func withClients(ctx context.Context, apiPrefix, org, authToken string) (context
 		return nil, errors.Wrap(err, "failed to setup pipeline client")
 	}
 	ctx = context.WithValue(ctx, PipelineClientContextKey, pipelineClient)
+	settingsClient, err := platformsettings.NewClientWithResponses(apiPrefix, platformsettings.WithRequestEditorFn(extraHeadersEditor), platformsettings.WithHTTPClient(&pipelineHTTP))
+	if err != nil {
+		return nil, errors.Wrap(err, "failed to setup platform settings client")
+	}
+	ctx = context.WithValue(ctx, SettingsClientContextKey, settingsClient)
 
 	// For testing and development, allow a separate DP api url to be set
 	apiDpPrefix := apiPrefix

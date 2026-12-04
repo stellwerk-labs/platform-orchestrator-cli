@@ -64,11 +64,11 @@ func workloadBinding(ctx context.Context, item cp.PluginInstallation, workload p
 			continue
 		}
 		if binding.ServiceUserScope != iam.ServiceUserScopePlatform {
-			return iam.PluginWorkloadBinding{}, errors.Errorf("IAM binds installation %s to service user %s of an organization; revoke binding %s in IAM (DELETE /plugin-workload-bindings/%s) and run the command again", item.InstallationId, binding.ServiceUserId, binding.Id, binding.Id)
+			return iam.PluginWorkloadBinding{}, errors.Errorf("IAM binds installation %s to service user %s of an organization; revoke it with 'octl delete plugin-workload-binding %s' and run the command again", item.InstallationId, binding.ServiceUserId, binding.Id)
 		}
 		if bound := (pluginWorkload{issuer: binding.Issuer, namespace: binding.Namespace, serviceAccount: binding.ServiceAccount, audience: binding.Audience}); bound != workload {
-			return iam.PluginWorkloadBinding{}, errors.Errorf("IAM binds installation %s to the %s, not to the %s; revoke binding %s in IAM (DELETE /plugin-workload-bindings/%s) and run the command again",
-				item.InstallationId, bound, workload, binding.Id, binding.Id)
+			return iam.PluginWorkloadBinding{}, errors.Errorf("IAM binds installation %s to the %s, not to the %s; revoke it with 'octl delete plugin-workload-binding %s' and run the command again",
+				item.InstallationId, bound, workload, binding.Id)
 		}
 		infoMessageF("IAM already binds installation %s to platform principal %s.", item.InstallationId, binding.ServiceUserId)
 		return binding, nil

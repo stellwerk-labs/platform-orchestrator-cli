@@ -160,15 +160,16 @@ func projectPipelinePolicyCommand(cmd *cobra.Command, args []string, write bool)
 }
 
 func environmentPipelineChoicesCommand(cmd *cobra.Command, args []string) error {
+	cmd.SilenceUsage = true
 	org, err := ShouldOrg(cmd.Context())
 	if err != nil {
 		return err
 	}
-	res, err := MustPipelineClient(cmd.Context()).ListEnvironmentPipelineChoicesWithResponse(cmd.Context(), org, args[0], args[1])
+	res, err := MustDpClient(cmd.Context()).ListDeploymentPipelinesWithResponse(cmd.Context(), org, args[0], args[1])
 	if err != nil {
 		return err
 	}
-	if err := pipelineStatus(res.StatusCode(), http.StatusOK); err != nil {
+	if err := deploymentPipelineStatus(res.StatusCode(), http.StatusOK, res.Body); err != nil {
 		return err
 	}
 	if res.JSON200 == nil {
@@ -207,7 +208,7 @@ func init() {
 		}
 		item.parent.AddCommand(cmd)
 	}
-	choices := &cobra.Command{Use: "pipeline-choices <project> <environment>", Short: "Read compatible published pipelines and forward/rollback defaults", Args: cobra.ExactArgs(2), RunE: environmentPipelineChoicesCommand}
+	choices := &cobra.Command{Use: "pipeline-choices <project> <environment>", Short: "Read the Data Plane's pipeline choices, Runner compatibility and default policy", Args: cobra.ExactArgs(2), RunE: environmentPipelineChoicesCommand}
 	choices.Flags().String(printer.OutputFormatFlag, "json", "Output format: json or yaml")
 	GetCmd.AddCommand(choices)
 }

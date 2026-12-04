@@ -177,3 +177,14 @@ and root tests passed with `DP_SPEC_PATH` (605 tests, 3 existing skips); pinned
 golangci-lint v2.11.4 reported 0 issues; tidy and gofmt clean;
 `make check-api-specs` passed with `DP_SPEC_PATH`. The refreshed contract wiring
 stays uncommitted. No push, no PR, no remote operation.
+
+## 2026-12-04: local final RC CLI preparation
+
+- Own branch `feat/cli-final-rc-20261204`, worktree `work/cli-final-rc-20261204`, base `c0dd174`. No public actions, Docker stacks, release-state writes or changes in Claude's train worktree. Parent authorized proceeding on the clean candidate while the preceding CLI tag remains pending.
+- Added exact-subject pipeline approve/deny, cancellation and failed-step repair; durable pipeline/control reads; saved-Plan apply/replan with stable keys; builtin `ID@VERSION`; Data Plane-backed choices; explicit IAM binding revocation; job Runner retirement preview; accurate unknown-outcome help and `docs/pipeline-operations.md`.
+- Generated the narrow retirement-preview client from immutable public CP supplementary spec. Independently refreshed large CP/DP and separate pipeline-authoring snapshots; all SOURCE identities/digests recorded. DP remains a local candidate, not claimed published.
+- Clean-code planning and first-green reviews accepted the 6-concept design. Final independent review accepted behavior and found the stale authoring enum, repaired through normal generation. See `agents/DECISIONS.md` for authority/selector decisions and `agents/LEARNINGS.md` for toolchain and snapshot findings.
+- Verification: format and diff whitespace clean; Makefile build; pinned CI golangci-lint v2.11.4 `make lint` 0 issues; touched-command and authoring tests with race, 33 root tests passed and 2 live-environment lifecycle tests skipped explicitly; new HTTP transport tests and modified identity diagnostics passed. `make check-api-specs` passed with explicit frozen `DP_SPEC_PATH`, and provenance rejection tests passed. CLI help smoke passed. Logs live in `claude/agents/final-rc-20261204/cli-*.log`.
+- Remaining qualification: compare/merge the actual preceding CLI rc.2 tag once present, replace local DP qualification with anonymous immutable public readback once it exists, and run combined installed/native-site acceptance during the final RC qualification. No publication or installed-site proof is claimed here.
+
+- Local commit sequence: `0341f3a` (`build(api): refresh frozen candidate contracts and pipeline tools`) records only the independent existing-client contract refresh. The following behavior commit records controls, selectors, operator commands, docs/tests, the narrow retirement client and these notes. Both require signed local history and neither is publication. The actual preceding CLI `v2.6.0-rc.2` tag reconciliation and DP anonymous public-consumer qualification remain required.

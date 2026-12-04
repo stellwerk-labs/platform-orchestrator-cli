@@ -101,3 +101,10 @@ Take a candidate spec from a moving worktree with
 commit. The `get` table printer fails on
 a type without a `tableColumns` entry, so every new `get` needs one; a default
 table output test catches a missing entry.
+
+## 2026-12-04: final RC CLI verification
+
+- Match CI's linter version before interpreting findings. Brew's golangci-lint 2.15.0 reported broad test-literal goconst findings; the repository pins 2.11.4. The pinned binary reports no issues after fixing the actual new findings, without changing lint policy or unrelated tests.
+- A clean release-note candidate can intentionally precede generated API pin updates. CLI `c0dd174` cannot compile its already-present hand-over/plugin features against its old snapshots. Refresh independently from frozen source commits rather than copying another session's dirty generated files.
+- Pipeline authoring has its own `clients/pipelines` contract. Refreshing only the large CP and DP clients leaves its state-guard enum stale; the final reviewer caught this, and the authoring snapshot was regenerated from public CP rc.3.
+- Set Cobra `SilenceUsage` before input validation so invalid authority does not emit usage into machine-readable stdout. Wire tests with real generated clients cover exact JSON/headers and lost-response retry; domain authorization, persistence and Runner execution remain service-suite responsibilities.
