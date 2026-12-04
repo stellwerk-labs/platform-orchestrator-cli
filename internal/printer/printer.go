@@ -141,7 +141,7 @@ var tableColumns = map[string][]string{
 	tableTypeMetadataKey:            {tableFieldName, tableFieldDescription, tableFieldSchema, tableFieldCreatedAt},
 	tableTypePluginAuditEvent:       {tableFieldId, "Revision", "OccurredAt", tableFieldActor, "Action", "InstallationId", tableFieldOrgId, tableFieldReason},
 	tableTypePluginInstallation:     {"InstallationId", "PluginId", tableFieldState, "Availability", "OrganizationMode", "PackageSha256", "TargetPackageSha256", tableFieldUpdatedAt},
-	tableTypePluginPackage:          {"PluginId", "Version", "ManifestSha256", tableFieldCreatedAt},
+	tableTypePluginPackage:          {"PluginId", "Version", "ManifestSha256", "HasPluginManifest", tableFieldCreatedAt},
 	tableTypeModule:                 {tableFieldId, tableFieldDescription, tableFieldOrgId, tableFieldResourceType, tableFieldModuleSource, tableFieldModuleParams, tableFieldModuleInputs, tableFieldProviderMapping, tableFieldDependencies, tableFieldCoprovisioned, tableFieldUpdatedAt, tableFieldVersionId, tableFieldCreatedAt},
 	tableTypeModuleSummary:          {tableFieldId, tableFieldDescription, tableFieldResourceType, tableFieldModuleSource, tableFieldVersionId, tableFieldCreatedAt},
 	tableTypeModuleProvider:         {tableFieldId, tableFieldDescription, tableFieldProviderType, tableFieldSource, tableFieldVersionConstraint, tableFieldConfiguration, tableFieldCreatedAt, "DeletionRequestedAt"},

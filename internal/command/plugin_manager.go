@@ -192,6 +192,9 @@ func printPluginInstallationState(item cp.PluginInstallation) {
 	if item.TargetPackageSha256 != nil {
 		state += ", upgrade to package " + *item.TargetPackageSha256 + " pending"
 	}
+	if item.Entitlement != nil && item.Entitlement.TrustSource != "" {
+		state += ", trust_source " + string(item.Entitlement.TrustSource)
+	}
 	if item.Revision != nil {
 		state += fmt.Sprintf(", revision %d", *item.Revision)
 	}

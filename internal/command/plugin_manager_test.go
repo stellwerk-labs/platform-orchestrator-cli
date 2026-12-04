@@ -921,11 +921,15 @@ func TestPluginManagerReads(t *testing.T) {
 	_, _, err := pmRun(ctx, pmInstallArgs()...)
 	require.NoError(t, err)
 	id := fixture.installations[0].InstallationId.String()
+	fixture.packages = append(fixture.packages, cp.PluginPackage{
+		PluginId: pmTestPlugin, Version: "1.1.0", ManifestSha256: pmTestNextPackage, HasPluginManifest: true,
+	})
 
 	stdout, stderr, err := pmRun(ctx, testGetCmd, "plugin-packages")
 	require.NoError(t, err)
 	require.Contains(t, stderr, "Plugin Manager revision 5.")
-	require.Regexp(t, `PluginId\s+Version\s+ManifestSha256\s+CreatedAt\s*\n`+pmTestPlugin+`\s+1\.0\.0\s+`+pmTestPackage, stdout)
+	require.Regexp(t, `PluginId\s+Version\s+ManifestSha256\s+HasPluginManifest\s+CreatedAt\s*\n`+pmTestPlugin+`\s+1\.0\.0\s+`+pmTestPackage+`\s+false`, stdout)
+	require.Regexp(t, pmTestPlugin+`\s+1\.1\.0\s+`+pmTestNextPackage+`\s+true`, stdout)
 
 	stdout, _, err = pmRun(ctx, testGetCmd, "plugin-installations")
 	require.NoError(t, err)
@@ -936,6 +940,22 @@ func TestPluginManagerReads(t *testing.T) {
 	require.NoError(t, err)
 	require.Contains(t, stderr, "Installation "+id+" of "+pmTestPlugin+": active, availability available, organizations selected, revision 5.\nDiagnostic plugin_package_digest_mismatch: the plugin runs another package\n")
 	require.Contains(t, stdout, `"organizations": [`)
+
+	for _, source := range []cp.PluginInstallationEntitlementTrustSource{
+		"", cp.PluginInstallationEntitlementTrustSourcePackage, cp.PluginInstallationEntitlementTrustSourceOperatorFile,
+	} {
+		fixture.installations[0].Entitlement = &cp.PluginInstallationEntitlement{TrustSource: source}
+		stdout, stderr, err := pmRun(ctx, testGetCmd, "plugin-installation", id, outFlag, jsonOutput)
+		require.NoError(t, err)
+		var got cp.PluginInstallation
+		require.NoError(t, json.Unmarshal([]byte(stdout), &got))
+		require.Equal(t, source, got.Entitlement.TrustSource)
+		if source == "" {
+			require.NotContains(t, stderr, "trust_source")
+		} else {
+			require.Contains(t, stderr, ", trust_source "+string(source)+", revision 5.")
+		}
+	}
 
 	fixture.hostDisabled = true
 	_, _, err = pmRun(ctx, testGetCmd, "plugin-installations")

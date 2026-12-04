@@ -3,6 +3,7 @@ package command
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"strings"
 
 	"github.com/pkg/errors"
@@ -25,14 +26,16 @@ const (
 	checkCertManager      = "cert-manager-crd"
 	checkCloudNativePG    = "cloudnative-pg-crd"
 	checkPluginCAIssuer   = "plugin-ca-issuer"
+	checkBackendTLSSecret = "backend-tls-secret" // #nosec G101 -- preflight check name
 	checkUIIssuer         = "ui-issuer"
+	checkUITLSSecret      = "ui-tls-secret" // #nosec G101 -- preflight check name
 	checkGatewayClass     = "gateway-class"
 	checkInstallation     = "installation"
 )
 
-// unskippableChecks guard against apply acting on something the plan does not
-// describe: another chart's release, an installation it cannot continue.
-var unskippableChecks = []string{checkRelease, checkInstallation}
+// unskippableChecks guard the release, installation and the HTTPS Secrets
+// the chart expects the operator to provision before apply writes anything.
+var unskippableChecks = []string{checkRelease, checkInstallation, checkBackendTLSSecret, checkUITLSSecret}
 
 type planCheck struct {
 	Name   string `json:"name"`
@@ -49,18 +52,80 @@ type siteObjects struct {
 		} `json:"issuerRef"`
 	} `json:"backendTLS"`
 	Runtime struct {
-		Images struct {
+		PluginSecretFiles []pluginSecretMount `json:"pluginSecretFiles"`
+		Images            struct {
 			PullSecrets []struct {
 				Name string `json:"name"`
 			} `json:"pullSecrets"`
 		} `json:"images"`
 		UI struct {
-			Gateway struct {
-				ClassName  string `json:"className"`
-				IssuerName string `json:"issuerName"`
-			} `json:"gateway"`
+			Gateway pluginUIGateway `json:"gateway"`
 		} `json:"ui"`
 	} `json:"runtime"`
+}
+
+type pluginSecretMount struct {
+	Name       string `json:"name"`
+	SecretName string `json:"secretName"`
+	MountPath  string `json:"mountPath"`
+	Items      []struct {
+		Key  string `json:"key"`
+		Path string `json:"path"`
+	} `json:"items"`
+}
+
+type pluginUIGateway struct {
+	Enabled               bool   `json:"enabled"`
+	ClassName             string `json:"className"`
+	IssuerName            string `json:"issuerName"`
+	CertificateSecretName string `json:"certificateSecretName"`
+}
+
+// effectiveSiteValues combines the pinned chart defaults and the values
+// Helm will be given. Maps merge recursively, and an override replaces an
+// entire list, including runtime.pluginSecretFiles.
+func effectiveSiteValues(defaults, overrides map[string]any) map[string]any {
+	values := make(map[string]any, len(defaults)+len(overrides))
+	maps.Copy(values, defaults)
+	for key, override := range overrides {
+		defaultMap, defaultIsMap := defaults[key].(map[string]any)
+		overrideMap, overrideIsMap := override.(map[string]any)
+		if defaultIsMap && overrideIsMap {
+			override = effectiveSiteValues(defaultMap, overrideMap)
+		}
+		values[key] = override
+	}
+	return values
+}
+
+// backendTLSMount finds the one mount that supplies the file names used
+// by the backend. An override has to preserve the mount point in the chart.
+func backendTLSMount(mounts []pluginSecretMount, mountPath string) pluginSecretMount {
+	var found pluginSecretMount
+	var seenMountPath bool
+	for _, mount := range mounts {
+		if mount.MountPath == "" || (mountPath != "" && mount.MountPath != mountPath) {
+			continue
+		}
+		if mountPath != "" {
+			if seenMountPath {
+				return pluginSecretMount{}
+			}
+			seenMountPath = true
+		}
+		var cert, key bool
+		for _, item := range mount.Items {
+			cert = cert || item.Key == "tls.crt" && item.Path == "tls.crt"
+			key = key || item.Key == "tls.key" && item.Path == "tls.key"
+		}
+		if mount.Name != "" && cert && key {
+			if found.MountPath != "" {
+				return pluginSecretMount{}
+			}
+			found = mount
+		}
+	}
+	return found
 }
 
 func siteObjectsOf(values map[string]any) (siteObjects, error) {
@@ -110,8 +175,8 @@ func plannedInstallation(installations []cp.PluginInstallation, plan installPlan
 
 // siteChecks runs the preflight checks of the cluster, which plan and apply
 // both run.
-func siteChecks(site pluginSite, plan installPlan) ([]planCheck, error) {
-	objects, err := siteObjectsOf(plan.SiteValues)
+func siteChecks(site pluginSite, plan installPlan, chart pluginChart) ([]planCheck, error) {
+	objects, err := siteObjectsOf(effectiveSiteValues(chart.siteDefaults, plan.SiteValues))
 	if err != nil {
 		return nil, err
 	}
@@ -137,19 +202,56 @@ func siteChecks(site pluginSite, plan installPlan) ([]planCheck, error) {
 		}
 		return planCheck{Name: check, OK: true, Detail: resource + " " + strings.Join(found, ", ")}
 	}
-	const crds = "customresourcedefinitions.apiextensions.k8s.io"
-	return []planCheck{
+	checks := []planCheck{
 		exist(checkNamespace, "", "namespaces", plan.Namespace),
 		exist(checkPullSecret, plan.Namespace, "secrets", objects.pullSecrets()...),
 		exist(checkGatewayPublicKey, plan.Namespace, "secrets", pluginGatewayPublicKeySecret),
 		exist(checkCoreAPICA, plan.Namespace, "secrets", pluginCoreAPICASecret),
-		exist(checkCertManager, "", crds, "certificates.cert-manager.io"),
-		exist(checkCloudNativePG, "", crds, "clusters.postgresql.cnpg.io"),
-		exist(checkPluginCAIssuer, "", "clusterissuers.cert-manager.io", objects.BackendTLS.IssuerRef.Name),
-		exist(checkUIIssuer, "", "clusterissuers.cert-manager.io", objects.Runtime.UI.Gateway.IssuerName),
-		exist(checkGatewayClass, "", "gatewayclasses.gateway.networking.k8s.io", objects.Runtime.UI.Gateway.ClassName),
+	}
+	const crds = "customresourcedefinitions.apiextensions.k8s.io"
+	certManager := planCheck{Name: checkCertManager, OK: true, Detail: "the site values name no certificate issuers"}
+	backendIssuer, gateway := objects.BackendTLS.IssuerRef.Name, objects.Runtime.UI.Gateway
+	if !chart.hasUI || !gateway.Enabled {
+		gateway = pluginUIGateway{}
+	}
+	if backendIssuer != "" || gateway.IssuerName != "" {
+		certManager = exist(checkCertManager, "", crds, "certificates.cert-manager.io")
+	}
+	checks = append(checks, certManager, exist(checkCloudNativePG, "", crds, "clusters.postgresql.cnpg.io"))
+	externalSecret := func(check, name, missing string) planCheck {
+		if name == "" {
+			return planCheck{Name: check, Detail: missing}
+		}
+		if !dnsSubdomain.MatchString(name) || len(name) > 253 {
+			return planCheck{Name: check, Detail: fmt.Sprintf("TLS Secret %q is not a DNS name", name)}
+		}
+		return exist(check, plan.Namespace, "secrets", name)
+	}
+	backend := exist(checkPluginCAIssuer, "", "clusterissuers.cert-manager.io", backendIssuer)
+	if backendIssuer == "" {
+		defaults, err := siteObjectsOf(chart.siteDefaults)
+		if err != nil {
+			return nil, err
+		}
+		mount := backendTLSMount(defaults.Runtime.PluginSecretFiles, "")
+		secret := ""
+		if mount.MountPath != "" {
+			secret = backendTLSMount(objects.Runtime.PluginSecretFiles, mount.MountPath).SecretName
+		}
+		backend = externalSecret(checkBackendTLSSecret, secret,
+			"without a backend issuer, runtime.pluginSecretFiles must mount one Secret with tls.crt and tls.key at the chart's backend TLS mount path")
+	}
+	ui := exist(checkUIIssuer, "", "clusterissuers.cert-manager.io", gateway.IssuerName)
+	if gateway.Enabled && gateway.IssuerName == "" {
+		ui = externalSecret(checkUITLSSecret, gateway.CertificateSecretName,
+			"without a UI issuer, runtime.ui.gateway.certificateSecretName must name the UI TLS Secret")
+	}
+	return append(checks,
+		backend,
+		ui,
+		exist(checkGatewayClass, "", "gatewayclasses.gateway.networking.k8s.io", gateway.ClassName),
 		releaseCheck(site, plan),
-	}, nil
+	), nil
 }
 
 func pluginManagerCheck(unreadable error) planCheck {
@@ -174,11 +276,21 @@ func releaseCheck(site pluginSite, plan installPlan) planCheck {
 	if !ours || !semver.IsValid("v"+strings.TrimPrefix(version, "v")) {
 		return planCheck{Name: checkRelease, Detail: fmt.Sprintf("release %s in namespace %s runs chart %s, not %s: plan again with another --%s", plan.Release, plan.Namespace, release.Chart, plan.Chart.Name, pluginPlanReleaseFlag)}
 	}
-	if strings.HasPrefix(release.Status, "pending-") || release.Status == "uninstalling" {
-		return planCheck{Name: checkRelease, Detail: fmt.Sprintf("release %s is %s: a Helm operation on it is under way or was interrupted; wait for it, or settle it "+
-			"with 'helm history' and 'helm rollback', then run the command again", plan.Release, release.Status)}
+	var recovery string
+	switch release.Status {
+	case "pending-install":
+		recovery = "inspect 'helm status' and 'helm history'. If the install was interrupted and has no good revision, review its resources and use 'helm uninstall' before retrying"
+	case "pending-upgrade", "pending-rollback":
+		recovery = "inspect 'helm status' and 'helm history'. If the operation was interrupted, use 'helm rollback' with a known good revision before retrying"
+	case "uninstalling":
+		recovery = "inspect 'helm status'. If the uninstall was interrupted, finish it before retrying"
+	default:
+		if !strings.HasPrefix(release.Status, "pending-") {
+			return planCheck{Name: checkRelease, OK: true, Detail: fmt.Sprintf("release %s runs %s (%s)", plan.Release, release.Chart, release.Status)}
+		}
+		recovery = "inspect 'helm status' and finish the interrupted operation before retrying"
 	}
-	return planCheck{Name: checkRelease, OK: true, Detail: fmt.Sprintf("release %s runs %s (%s)", plan.Release, release.Chart, release.Status)}
+	return planCheck{Name: checkRelease, Detail: fmt.Sprintf("release %s is %s: wait if the Helm operation is still running, or %s", plan.Release, release.Status, recovery)}
 }
 
 // installationCheck reports what plannedInstallation found for the plugin.

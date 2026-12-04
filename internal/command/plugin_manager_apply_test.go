@@ -109,6 +109,13 @@ func (s *plannedSample) editPlan(edit func(plan map[string]any)) {
 	require.NoError(s.t, os.WriteFile(s.plan, raw, 0o600))
 }
 
+func planValueAt(plan map[string]any, path ...string) map[string]any {
+	for _, key := range path {
+		plan = plan[key].(map[string]any)
+	}
+	return plan
+}
+
 func (s *plannedSample) siteValues() map[string]any {
 	s.t.Helper()
 	var values map[string]any
@@ -315,12 +322,6 @@ func TestApplyRefusesAPlanForAnotherCoreOrCluster(t *testing.T) {
 func TestApplyRefusesAPlanItCannotCarryOutAsWritten(t *testing.T) {
 	s := planSample(t, false)
 	original := readTestFile(t, s.plan)
-	at := func(plan map[string]any, path ...string) map[string]any {
-		for _, key := range path {
-			plan = plan[key].(map[string]any)
-		}
-		return plan
-	}
 	for name, test := range map[string]struct {
 		appended string
 		edit     func(plan map[string]any)
@@ -333,29 +334,29 @@ func TestApplyRefusesAPlanItCannotCarryOutAsWritten(t *testing.T) {
 		"a release too long for the migration Job": {edit: func(plan map[string]any) { plan["release"] = strings.Repeat("s", 46) }, want: "is not a DNS label of at most 45 characters"},
 		"a namespace that is no DNS label":         {edit: func(plan map[string]any) { plan["namespace"] = "Plugins" }, want: `namespace "Plugins" is not a DNS label`},
 		"a chart reference that is not pinned": {edit: func(plan map[string]any) {
-			at(plan, "chart")["reference"] = "oci://registry.example.test/charts/sample-plugin:1.2.3"
+			planValueAt(plan, "chart")["reference"] = "oci://registry.example.test/charts/sample-plugin:1.2.3"
 		},
 			want: "chart reference oci://registry.example.test/charts/sample-plugin:1.2.3 is not pinned by digest"},
-		"a relative chart path": {edit: func(plan map[string]any) { at(plan, "chart")["reference"] = "sample-plugin-1.2.3-rc.1.tgz" },
+		"a relative chart path": {edit: func(plan map[string]any) { planValueAt(plan, "chart")["reference"] = "sample-plugin-1.2.3-rc.1.tgz" },
 			want: "chart reference sample-plugin-1.2.3-rc.1.tgz is not the absolute path of a chart archive"},
-		"an admission checker that is no UUID": {edit: func(plan map[string]any) { at(plan, "identities")["admissionCheckerId"] = "checker" },
+		"an admission checker that is no UUID": {edit: func(plan map[string]any) { planValueAt(plan, "identities")["admissionCheckerId"] = "checker" },
 			want: `identities.admissionCheckerId "checker" is not a UUID`},
 		"a Secret name that is no DNS name": {edit: func(plan map[string]any) {
-			at(plan, "siteValues", "runtime", "images")["pullSecrets"] = []any{map[string]any{"name": "registry credentials"}}
+			planValueAt(plan, "siteValues", "runtime", "images")["pullSecrets"] = []any{map[string]any{"name": "registry credentials"}}
 		}, want: `siteValues name the Secret or issuer "registry credentials", which is not a DNS name`},
 		"an edited namespace": {edit: func(plan map[string]any) { plan["namespace"] = "other-plugins" },
 			want: "backendUrl or identities.serviceAccount does not derive from release and namespace: plan again instead of editing release or namespace"},
-		"an edited ServiceAccount": {edit: func(plan map[string]any) { at(plan, "identities")["serviceAccount"] = "default" },
+		"an edited ServiceAccount": {edit: func(plan map[string]any) { planValueAt(plan, "identities")["serviceAccount"] = "default" },
 			want: "backendUrl or identities.serviceAccount does not derive from release and namespace"},
-		"an edited licence trust": {edit: func(plan map[string]any) { at(plan, "licenceTrust")["source"] = "package" },
+		"an edited licence trust": {edit: func(plan map[string]any) { planValueAt(plan, "licenceTrust")["source"] = "package" },
 			want: "chart, plugin, licenceTrust or identities.audience is not what the chart says"},
-		"an edited plugin": {edit: func(plan map[string]any) { at(plan, "plugin")["hasPluginManifest"] = true },
+		"an edited plugin": {edit: func(plan map[string]any) { planValueAt(plan, "plugin")["hasPluginManifest"] = true },
 			want: "chart, plugin, licenceTrust or identities.audience is not what the chart says"},
 		"site values that switch the migration": {edit: func(plan map[string]any) {
-			at(plan, "siteValues", "runtime")["migration"] = map[string]any{"enabled": true}
+			planValueAt(plan, "siteValues", "runtime")["migration"] = map[string]any{"enabled": true}
 		},
 			want: "siteValues set runtime.migration.enabled, which apply owns"},
-		"site values that rename the workload": {edit: func(plan map[string]any) { at(plan, "siteValues", "runtime")["nameOverride"] = "rollouts" },
+		"site values that rename the workload": {edit: func(plan map[string]any) { planValueAt(plan, "siteValues", "runtime")["nameOverride"] = "rollouts" },
 			want: "siteValues set runtime.nameOverride, which apply owns"},
 	} {
 		require.NoError(t, os.WriteFile(s.plan, []byte(original+test.appended), 0o600))
@@ -387,7 +388,7 @@ func TestApplyRunsTheChecksAgainAndRefusesWhileOneFails(t *testing.T) {
 	require.ErrorContains(t, err, "unknown check 'cloudnative-pg': the checks are namespace, pull-secret, gateway-public-key, core-api-ca, cert-manager-crd, cloudnative-pg-crd, plugin-ca-issuer, ui-issuer, gateway-class, release, installation")
 	for _, check := range []string{checkRelease, checkInstallation} {
 		_, _, err = s.apply("--"+pluginApplySkipCheckFlag, check)
-		require.EqualError(t, err, "check "+check+" cannot be skipped: apply would act on something the plan does not describe")
+		require.EqualError(t, err, "check "+check+" cannot be skipped")
 	}
 
 	// The plan still records both checks as passed: the fresh results decide,
@@ -700,10 +701,80 @@ func TestApplyTouchesOnlyAFinishedMigrationJobOfItsRelease(t *testing.T) {
 		require.Equal(t, test.job, readTestFile(t, filepath.Join(s.cluster.dir, stubContext, stubMigrationJob)), "%s: the Job is left alone", test.name)
 		require.NotContains(t, strings.Join(s.cluster.calls(), "\n"), " upgrade ", test.name)
 		if test.helmList != "" {
-			require.Contains(t, stderr, "Check release failed: release sample-plugin is pending-upgrade: a Helm operation on it is under way or was interrupted; "+
-				"wait for it, or settle it with 'helm history' and 'helm rollback', then run the command again\n")
+			require.Contains(t, stderr, "Check release failed: release sample-plugin is pending-upgrade:")
+			require.Contains(t, stderr, "use 'helm rollback' with a known good revision before retrying")
 		}
 	}
+}
+
+func TestApplyExplainsHowToRecoverAnInterruptedFirstInstall(t *testing.T) {
+	s := planSample(t, false)
+	s.cluster.put("helm-list", `[{"name":"sample-plugin","namespace":"stellwerk-plugins","status":"pending-install","chart":"sample-plugin-1.2.3-rc.1"}]`)
+
+	_, stderr, err := s.apply()
+	require.ErrorContains(t, err, "nothing was changed: fix the failed checks (release)")
+	require.Contains(t, stderr, "wait if the Helm operation is still running")
+	require.Contains(t, stderr, "use 'helm uninstall' before retrying")
+	require.NotContains(t, stderr, "helm rollback")
+	require.Empty(t, s.fixture.iam.requestLines())
+	require.Empty(t, s.stepCalls())
+}
+
+func TestApplyRechecksTheExternalTLSSecretsFromTheReviewedValues(t *testing.T) {
+	s := planSample(t, false)
+	s.cluster.put(stubSecrets+sampleBackendTLS, "")
+	s.cluster.put(stubSecrets+sampleUITLS, "")
+	const backendOverride = "site-backend-tls"
+	const uiOverride = "site-ui-tls"
+	s.editPlan(func(plan map[string]any) {
+		planValueAt(plan, "siteValues", "backendTLS", "issuerRef")["name"] = ""
+		planValueAt(plan, "siteValues", "runtime", "ui", "gateway")["issuerName"] = ""
+		planValueAt(plan, "siteValues", "runtime", "ui", "gateway")["certificateSecretName"] = uiOverride
+		planValueAt(plan, "siteValues", "runtime")["pluginSecretFiles"] = []any{
+			map[string]any{
+				"name": "backend", "secretName": backendOverride, "mountPath": "/run/secrets/sample-tls",
+				"items": []any{map[string]any{"key": "tls.crt", "path": "tls.crt"}, map[string]any{"key": "tls.key", "path": "tls.key"}},
+			},
+		}
+	})
+
+	_, stderr, err := s.apply()
+	require.ErrorContains(t, err, "nothing was changed: fix the failed checks (backend-tls-secret, ui-tls-secret)")
+	require.Contains(t, stderr, "get secrets "+backendOverride+" -o name")
+	require.Contains(t, stderr, "get secrets "+uiOverride+" -o name")
+	for _, check := range []string{checkBackendTLSSecret, checkUITLSSecret} {
+		_, _, err := s.apply("--"+pluginApplySkipCheckFlag, check)
+		require.ErrorContains(t, err, "check "+check+" cannot be skipped")
+	}
+	require.Empty(t, s.fixture.iam.requestLines())
+	for _, request := range s.fixture.requestLines() {
+		require.Equal(t, pmTestGetInstallations, request)
+	}
+	for _, call := range s.cluster.calls() {
+		require.NotContains(t, call, "upgrade")
+	}
+
+	s.cluster.put(stubSecrets+backendOverride, "")
+	s.cluster.put(stubSecrets+uiOverride, "")
+	_, _, err = s.apply()
+	require.NoError(t, err)
+	require.Equal(t, cp.PluginInstallationStateActive, s.installation().State)
+}
+
+func TestApplyRefusesAnOverrideThatRemovesTheBackendTLSMount(t *testing.T) {
+	s := planSample(t, false)
+	s.cluster.put(stubSecrets+sampleBackendTLS, "")
+	s.editPlan(func(plan map[string]any) {
+		planValueAt(plan, "siteValues", "backendTLS", "issuerRef")["name"] = ""
+		planValueAt(plan, "siteValues", "runtime")["pluginSecretFiles"] = []any{}
+	})
+
+	_, stderr, err := s.apply()
+	require.ErrorContains(t, err, "nothing was changed: fix the failed checks (backend-tls-secret)")
+	require.Contains(t, stderr, "runtime.pluginSecretFiles must mount one Secret with tls.crt and tls.key")
+	require.Equal(t, []string{pmTestGetInstallations}, s.fixture.requestLines())
+	require.Empty(t, s.fixture.iam.requestLines())
+	require.Empty(t, s.stepCalls())
 }
 
 func TestApplyStopsBeforeTheIdentitiesOfTheFirstPlugin(t *testing.T) {

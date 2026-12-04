@@ -56,6 +56,8 @@ type pluginChart struct {
 	manifestSHA256          string
 	audience                string
 	hasUI                   bool
+	hasUIGateway            bool
+	siteDefaults            map[string]any
 	registrationManifest    json.RawMessage
 	// pluginManifest is files/plugin-manifest.json byte for byte, nil when
 	// the chart ships none.
@@ -215,6 +217,9 @@ type chartValues struct {
 		} `json:"workloadIdentity"`
 		UI struct {
 			Enabled *bool `json:"enabled"`
+			Gateway struct {
+				Enabled bool `json:"enabled"`
+			} `json:"gateway"`
 		} `json:"ui"`
 	} `json:"runtime"`
 }
@@ -263,7 +268,10 @@ func parsePluginChart(reference string, files map[string][]byte) (pluginChart, e
 		require(false, pluginChartMetadataFile+": "+err.Error())
 	}
 	var values chartValues
+	var siteDefaults map[string]any
 	if err := yaml.Unmarshal(files[pluginChartValuesFile], &values); err != nil {
+		require(false, pluginChartValuesFile+": "+err.Error())
+	} else if err := yaml.Unmarshal(files[pluginChartValuesFile], &siteDefaults); err != nil {
 		require(false, pluginChartValuesFile+": "+err.Error())
 	}
 	hasRuntime := false
@@ -318,7 +326,8 @@ func parsePluginChart(reference string, files map[string][]byte) (pluginChart, e
 	return pluginChart{
 		name: metadata.Name, version: metadata.Version,
 		pluginID: runtime.Plugin.ID, pluginVersion: runtime.Plugin.Version, port: runtime.Plugin.Port,
-		manifestSHA256: runtime.Package.ManifestSHA256, audience: runtime.WorkloadIdentity.Audience, hasUI: *runtime.UI.Enabled,
+		manifestSHA256: runtime.Package.ManifestSHA256, audience: runtime.WorkloadIdentity.Audience, hasUI: *runtime.UI.Enabled, hasUIGateway: runtime.UI.Gateway.Enabled,
+		siteDefaults:         siteDefaults,
 		registrationManifest: files[pluginChartRegistrationManifestFile], pluginManifest: files[pluginChartPluginManifestFile], licenceTrust: pluginManifest.Entitlement.Trust,
 	}, nil
 }

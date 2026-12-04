@@ -145,12 +145,16 @@ kubectl reads the cluster, always in --` + pluginPlanKubeContextFlag + `: the Se
 --` + pluginPlanCoreNamespaceFlag + `, the Console origin, the GatewayClass and the issuer of the Console certificate. A flag overrides
 each of them; what cannot be discovered needs its flag. helm only pulls an OCI reference.
 
+Omit --` + pluginPlanPluginCAIssuerFlag + ` to use the chart's existing backend TLS Secret. Its certificate must cover
+the backend Service name and be issued by the plugin CA Core trusts. Set --` + pluginPlanUIIssuerFlag + `= to use
+the UI Gateway's existing TLS Secret for the UI host. Provision both in the plugin namespace before applying.
+
 The admission checker is the one an installation of this Core already records. Without one this is the first plugin
 of the Core: the checker is left empty and 'apply' stops before it creates identities.
 
 Preflight checks are recorded with the plan, passed or failed:
 ` + checkPluginManager + `, ` + checkNamespace + `, ` + checkPullSecret + `, ` + checkGatewayPublicKey + `, ` + checkCoreAPICA + `, ` + checkCertManager + `, ` + checkCloudNativePG + `,
-` + checkPluginCAIssuer + `, ` + checkUIIssuer + `, ` + checkGatewayClass + `, ` + checkRelease + ` (no release of another chart has the release name) and
+` + checkPluginCAIssuer + ` or ` + checkBackendTLSSecret + `, ` + checkUIIssuer + ` or ` + checkUITLSSecret + `, ` + checkGatewayClass + `, ` + checkRelease + ` (no release of another chart has the release name) and
 ` + checkInstallation + `. A failed check does not stop the plan: fix it and apply, which runs the checks again.
 
 Nothing in Core or in the cluster changes, and the plan contains no secret. Edit its siteValues before
@@ -198,7 +202,7 @@ validated before it is written, and 'apply' refuses a plan that fails the same v
 			installations = w.installations
 			plan.Identities.AdmissionCheckerID = recordedAdmissionChecker(installations)
 		}
-		if plan.Checks, err = planChecks(site, plan, installations, unreadable); err != nil {
+		if plan.Checks, err = planChecks(site, plan, chart, installations, unreadable); err != nil {
 			return err
 		}
 		if err := writeInstallPlan(cmd, plan); err != nil {
@@ -229,8 +233,8 @@ validated before it is written, and 'apply' refuses a plan that fails the same v
 // planChecks are the checks plan records: whether the Plugin Manager
 // answers, the site checks and what apply would do with the installation.
 // unreadable is why the Plugin Manager could not be read, if it could not.
-func planChecks(site pluginSite, plan installPlan, installations []cp.PluginInstallation, unreadable error) ([]planCheck, error) {
-	checks, err := siteChecks(site, plan)
+func planChecks(site pluginSite, plan installPlan, chart pluginChart, installations []cp.PluginInstallation, unreadable error) ([]planCheck, error) {
+	checks, err := siteChecks(site, plan, chart)
 	if err != nil {
 		return nil, err
 	}
@@ -283,7 +287,7 @@ func newInstallPlan(cmd *cobra.Command, site pluginSite, reference string, chart
 			return installPlan{}, errors.Errorf("chart %s serves a UI: name its host with --%s", chart.name, pluginPlanUIHostFlag)
 		}
 		plan.UIOrigin = "https://" + host
-		if runtime["ui"], err = uiSiteValues(cmd, site, host); err != nil {
+		if runtime["ui"], err = uiSiteValues(cmd, site, host, chart.hasUIGateway); err != nil {
 			return installPlan{}, err
 		}
 	}
@@ -323,13 +327,16 @@ func planLicenceTrustOf(trust *licenceTrustDocument) planLicenceTrust {
 
 // uiSiteValues are the site values of the plugin UI. It is served like
 // Core's Console: same origin to embed it, same GatewayClass, same issuer.
-func uiSiteValues(cmd *cobra.Command, site pluginSite, host string) (map[string]any, error) {
+func uiSiteValues(cmd *cobra.Command, site pluginSite, host string, hasGateway bool) (map[string]any, error) {
 	coreNamespace, _ := cmd.Flags().GetString(pluginPlanCoreNamespaceFlag)
-	consoleGateway := sync.OnceValues(func() (coreConsoleGateway, error) { return site.consoleGateway(coreNamespace) })
 	consoleOrigin, err := flagOrDiscovered(cmd, pluginPlanConsoleOriginFlag, "the Console origin", func() (string, error) { return site.consoleOrigin(coreNamespace) })
 	if err != nil {
 		return nil, err
 	}
+	if !hasGateway {
+		return map[string]any{"consoleOrigin": consoleOrigin}, nil
+	}
+	consoleGateway := sync.OnceValues(func() (coreConsoleGateway, error) { return site.consoleGateway(coreNamespace) })
 	gatewayClass, err := flagOrDiscovered(cmd, pluginPlanGatewayClassFlag, "the GatewayClass", func() (string, error) {
 		gateway, err := consoleGateway()
 		return gateway.className, err
@@ -337,15 +344,18 @@ func uiSiteValues(cmd *cobra.Command, site pluginSite, host string) (map[string]
 	if err != nil {
 		return nil, err
 	}
-	uiIssuer, err := flagOrDiscovered(cmd, pluginPlanUIIssuerFlag, "the issuer of the UI certificate", func() (string, error) {
-		gateway, err := consoleGateway()
+	uiIssuer, _ := cmd.Flags().GetString(pluginPlanUIIssuerFlag)
+	if !cmd.Flags().Changed(pluginPlanUIIssuerFlag) {
+		uiIssuer, err = flagOrDiscovered(cmd, pluginPlanUIIssuerFlag, "the issuer of the UI certificate", func() (string, error) {
+			gateway, err := consoleGateway()
+			if err != nil {
+				return "", err
+			}
+			return site.clusterIssuerOf(coreNamespace, gateway.certificate)
+		})
 		if err != nil {
-			return "", err
+			return nil, err
 		}
-		return site.clusterIssuerOf(coreNamespace, gateway.certificate)
-	})
-	if err != nil {
-		return nil, err
 	}
 	return map[string]any{
 		"consoleOrigin": consoleOrigin,
@@ -527,11 +537,10 @@ func init() {
 	flags.String(pluginPlanReleaseFlag, "", "Name of the Helm release (default: the chart name)")
 	flags.String(pluginPlanUIHostFlag, "", "Host name of the plugin UI; required when the chart serves a UI")
 	flags.String(pluginPlanPullSecretFlag, "", "Image pull Secret in the plugin namespace (default: <chart name>-images)")
-	flags.String(pluginPlanPluginCAIssuerFlag, "", "cert-manager ClusterIssuer of the plugin CA that Core trusts for plugin backends")
-	_ = PlanPluginInstallation.MarkFlagRequired(pluginPlanPluginCAIssuerFlag)
+	flags.String(pluginPlanPluginCAIssuerFlag, "", "cert-manager ClusterIssuer of the plugin CA Core trusts (default: use the chart's existing backend TLS Secret)")
 	flags.String(pluginPlanConsoleOriginFlag, "", "Console origin (default: discovered from Core's "+coreConsoleOriginKey+")")
 	flags.String(pluginPlanGatewayClassFlag, "", "GatewayClass of the plugin UI (default: the class of Core's Console Gateway)")
-	flags.String(pluginPlanUIIssuerFlag, "", "cert-manager ClusterIssuer of the plugin UI certificate (default: the issuer of Core's Console certificate)")
+	flags.String(pluginPlanUIIssuerFlag, "", "cert-manager ClusterIssuer of the plugin UI certificate (default: the issuer of Core's Console certificate; set explicitly empty to use an existing TLS Secret)")
 	flags.String(pluginManagerWorkloadIssuerFlag, "", "ServiceAccount token issuer of the cluster, as IAM is configured (default: discovered from the cluster)")
 	PluginManagerCmd.AddCommand(PlanPluginInstallation)
 }

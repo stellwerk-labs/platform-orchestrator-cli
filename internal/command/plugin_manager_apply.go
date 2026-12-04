@@ -71,8 +71,8 @@ The command refuses a plan written for another Core API URL or another cluster: 
 cluster's kube-system namespace next to the kube context, and a context of the same name that reaches another cluster
 is refused before anything else. It passes the plan's context to every kubectl and helm call and never uses the
 current context. It runs the plan's preflight checks again and refuses while one fails; --` + pluginApplySkipCheckFlag + `
-accepts a named failure, for example ` + checkCloudNativePG + ` with an external database. The checks ` + checkRelease + ` and
-` + checkInstallation + ` cannot be skipped.
+accepts a named failure, for example ` + checkCloudNativePG + ` with an external database. The checks ` + checkRelease + `,
+` + checkInstallation + `, ` + checkBackendTLSSecret + ` and ` + checkUITLSSecret + ` cannot be skipped.
 
 Before the checks it reads the plan strictly (an unknown or duplicate key refuses it), refuses a chart archive whose
 SHA-256 is not the plan's, and validates the plan as 'plan' does before writing it: release and namespace must be
@@ -170,7 +170,7 @@ func newPluginApply(cmd *cobra.Command, planFile string) (*pluginApply, error) {
 	if a.w, err = newPluginManagerWriter(cmd); err != nil {
 		return nil, err
 	}
-	checks, err := siteChecks(a.site, plan)
+	checks, err := siteChecks(a.site, plan, a.chart)
 	if err != nil {
 		return nil, err
 	}
@@ -261,7 +261,7 @@ func refuseFailedChecks(checks []planCheck, skip []string) error {
 			return errors.Errorf("unknown check '%s': the checks are %s", name, strings.Join(names, ", "))
 		}
 		if slices.Contains(unskippableChecks, name) {
-			return errors.Errorf("check %s cannot be skipped: apply would act on something the plan does not describe", name)
+			return errors.Errorf("check %s cannot be skipped", name)
 		}
 	}
 	for _, check := range checks {
@@ -275,7 +275,11 @@ func refuseFailedChecks(checks []planCheck, skip []string) error {
 		}
 	}
 	if len(refused) > 0 {
-		return errors.Errorf("nothing was changed: fix the failed checks (%s) and run the command again, or accept one with --%s <name>", strings.Join(refused, ", "), pluginApplySkipCheckFlag)
+		advice := ""
+		if slices.ContainsFunc(refused, func(name string) bool { return !slices.Contains(unskippableChecks, name) }) {
+			advice = ", or accept one with --" + pluginApplySkipCheckFlag + " <name>"
+		}
+		return errors.Errorf("nothing was changed: fix the failed checks (%s) and run the command again%s", strings.Join(refused, ", "), advice)
 	}
 	infoMessageF("Preflight: no check refuses the plan.")
 	return nil

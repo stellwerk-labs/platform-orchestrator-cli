@@ -113,3 +113,8 @@ table output test catches a missing entry.
 ## Actual preceding RC integration,2026-12-04
 
 The DP v4.5.0-rc.5 public tag matches9f058eb exactly. An existing public tag establishes immutable source availability, separately from a still-running image/CLI publisher.
+
+## 2026-12-04: Plugin Manager follow-ups
+
+- Helm replaces an overridden `runtime.pluginSecretFiles` list in full. Preflight must use the effective list and require the chart's TLS mount and file names. An empty reviewed UI Secret name also replaces the chart default.
+- The hosted CLI tests need a real Helm binary for argument validation. CI now pins the same Helm version and setup action as the chart repo.

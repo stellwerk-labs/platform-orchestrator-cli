@@ -195,3 +195,8 @@ stays uncommitted. No push, no PR, no remote operation.
 2026-12-04 continuation: verified public signed CP/DP/Console/CLI tag objects and ancestry, merged actual preceding CLI cut53909c5. makegenerate produced no tracked drift. makecheck-api-specs with CP_SPEC_PATH,DP_SPEC_PATH,PIPELINES_SPEC_PATH removed passed against public immutable sources. Targeted command tests with race, provenance negatives, build and pinnedCI lint passed. No public/WX1 effects; no train checkout or sharedrelease state changes. Fresh integration review in progress.
 
 Fresh independent first-green integration review approved the merge (4 concepts, no blockers). The3 provenance resolutions equal the signed predecessor tag; actual spec/client bytes and our features are retained. The DP snapshot now has public-source provenance with no local override.
+
+## 2026-12-04: Plugin Manager follow-ups
+
+- Added manifest presence and trust source to human-readable output. Plans can use externally supplied backend and UI TLS Secrets, with fresh unskippable preflight checks before apply writes. Recovery text distinguishes the first install from a failed upgrade. See `DECISIONS.md` and `LEARNINGS.md`.
+- Focused plan/apply and read tests passed with both existing Drift and Rollouts chart archives, along with printer tests, local build, formatting and CI-pinned golangci-lint 2.11.4. The real Helm argument test passed with local Helm 4.3.2. The CLI CI workflow pins Helm 4.3.0.

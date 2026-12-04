@@ -53,6 +53,8 @@ const (
 	sampleBackend       = "https://sample-plugin-runtime.stellwerk-plugins.svc:8443"
 	sampleAudience      = "platform-orchestrator-plugin-workload"
 	samplePullSecret    = sampleChart + "-images"
+	sampleBackendTLS    = sampleChart + "-backend-tls"
+	sampleUITLS         = sampleChart + "-ui-tls"
 	sampleOCIReference  = "oci://registry.example.test/charts/sample-plugin@sha256:6666666666666666666666666666666666666666666666666666666666666666"
 
 	kubectlInContext = "kubectl --context " + stubContext + " "
@@ -251,6 +253,18 @@ dependencies:
     audience: ` + sampleAudience + `
   ui:
     enabled: true
+    gateway:
+      enabled: true
+      certificateSecretName: ` + sampleUITLS + `
+  pluginSecretFiles:
+    - name: backend-tls
+      secretName: ` + sampleBackendTLS + `
+      mountPath: /run/secrets/sample-tls
+      items:
+        - key: tls.crt
+          path: tls.crt
+        - key: tls.key
+          path: tls.key
   plugin:
     id: ` + samplePlugin + `
     version: ` + samplePluginVersion + `
@@ -631,10 +645,7 @@ func TestPlanRequiresWhatItCannotDiscoverSafely(t *testing.T) {
 	_, ctx := newPluginManagerServer(t)
 	newStubCluster(t)
 
-	_, _, err := pmRun(ctx, pmTestCmd, pmPlanCmd, archiveSampleChart(t, nil), "--"+pluginPlanUIHostFlag, stubUIHost)
-	require.ErrorContains(t, err, `required flag(s) "plugin-ca-issuer" not set`)
-
-	_, _, err = pmRun(ctx, pmTestCmd, pmPlanCmd, archiveSampleChart(t, nil), "--"+pluginPlanPluginCAIssuerFlag, stubPluginCA)
+	_, _, err := pmRun(ctx, pmTestCmd, pmPlanCmd, archiveSampleChart(t, nil), "--"+pluginPlanPluginCAIssuerFlag, stubPluginCA)
 	require.EqualError(t, err, "chart sample-plugin serves a UI: name its host with --ui-host")
 }
 
@@ -652,6 +663,57 @@ func TestPlanForAChartWithoutUINeedsNoUISite(t *testing.T) {
 	require.Equal(t, planCheck{Name: checkUIIssuer, OK: true, Detail: "the site values name none"}, planCheckNamed(t, plan, checkUIIssuer))
 	require.Equal(t, planCheck{Name: checkGatewayClass, OK: true, Detail: "the site values name none"}, planCheckNamed(t, plan, checkGatewayClass))
 	require.NotContains(t, strings.Join(cluster.calls(), "\n"), stubCoreNamespace, "Core's Console objects are not read")
+}
+
+func TestPlanUsesExistingTLSSecretsWithoutCertManager(t *testing.T) {
+	_, ctx := newPluginManagerServer(t)
+	cluster := newStubCluster(t)
+	cluster.put(stubSecrets+sampleBackendTLS, "")
+	cluster.put(stubSecrets+sampleUITLS, "")
+	cluster.remove("_/customresourcedefinitions.apiextensions.k8s.io/certificates.cert-manager.io")
+	cluster.remove(stubCoreNamespace + "/certificates.cert-manager.io/console-tls")
+
+	stdout, _, err := pmRun(ctx, pmTestCmd, pmPlanCmd, archiveSampleChart(t, nil),
+		"--"+pluginPlanUIHostFlag, stubUIHost, "--"+pluginPlanUIIssuerFlag+"=")
+	require.NoError(t, err)
+	var plan installPlan
+	require.NoError(t, yaml.Unmarshal([]byte(stdout), &plan))
+	for check, secret := range map[string]string{checkBackendTLSSecret: sampleBackendTLS, checkUITLSSecret: sampleUITLS} {
+		require.Equal(t, planCheck{Name: check, OK: true, Detail: "secrets " + secret}, planCheckNamed(t, plan, check))
+	}
+	require.True(t, planCheckNamed(t, plan, checkCertManager).OK)
+	require.Equal(t, sampleBackend, plan.BackendURL)
+	require.Equal(t, "https://"+stubUIHost, plan.UIOrigin)
+	require.NotContains(t, strings.Join(cluster.calls(), "\n"), "cert-manager.io")
+}
+
+func TestPlanKeepsCertManagerForTheManagedUI(t *testing.T) {
+	_, ctx := newPluginManagerServer(t)
+	cluster := newStubCluster(t)
+	cluster.put(stubSecrets+sampleBackendTLS, "")
+
+	plan, _, err := pmPlan(t, ctx, archiveSampleChart(t, nil), "--"+pluginPlanPluginCAIssuerFlag+"=")
+	require.NoError(t, err)
+	require.True(t, planCheckNamed(t, plan, checkBackendTLSSecret).OK)
+	require.True(t, planCheckNamed(t, plan, checkCertManager).OK)
+	require.True(t, planCheckNamed(t, plan, checkUIIssuer).OK)
+	require.Contains(t, strings.Join(cluster.calls(), "\n"), "get clusterissuers.cert-manager.io "+stubUIIssuer+" -o name")
+}
+
+func TestPlanWithAnExternalUIGatewayKeepsTheUIOrigin(t *testing.T) {
+	_, ctx := newPluginManagerServer(t)
+	cluster := newStubCluster(t)
+	chart := archiveSampleChart(t, map[string]string{
+		pluginChartValuesFile: strings.Replace(sampleChartFiles[pluginChartValuesFile], "gateway:\n      enabled: true", "gateway:\n      enabled: false", 1),
+	})
+	cluster.remove(stubGateways)
+	cluster.remove(stubCoreNamespace + "/certificates.cert-manager.io/console-tls")
+
+	plan, _, err := pmPlan(t, ctx, chart)
+	require.NoError(t, err)
+	require.Equal(t, "https://"+stubUIHost, plan.UIOrigin)
+	require.NotContains(t, plan.SiteValues["runtime"].(map[string]any)["ui"], "gateway")
+	require.NotContains(t, strings.Join(cluster.calls(), "\n"), stubUIIssuer)
 }
 
 func TestPlanRecordsFailedChecksAndStillWritesThePlan(t *testing.T) {
@@ -759,5 +821,14 @@ func TestPlanReadsReleasedPluginCharts(t *testing.T) {
 		for _, check := range plan.Checks {
 			require.True(t, check.OK, "%s: %s: %s", chart, check.Name, check.Detail)
 		}
+
+		cluster.put(stubSecrets+plan.Chart.Name+"-backend-tls", "")
+		cluster.put(stubSecrets+plan.Chart.Name+"-ui-tls", "")
+		cluster.remove("_/customresourcedefinitions.apiextensions.k8s.io/certificates.cert-manager.io")
+		external, _, err := pmPlan(t, ctx, chart, "--"+pluginPlanPluginCAIssuerFlag+"=", "--"+pluginPlanUIIssuerFlag+"=")
+		require.NoError(t, err, chart)
+		require.True(t, planCheckNamed(t, external, checkBackendTLSSecret).OK, chart)
+		require.True(t, planCheckNamed(t, external, checkUITLSSecret).OK, chart)
+		require.True(t, planCheckNamed(t, external, checkCertManager).OK, chart)
 	}
 }
