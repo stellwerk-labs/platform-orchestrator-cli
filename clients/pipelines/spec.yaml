@@ -329,11 +329,25 @@ components:
       required: [id, tool_id, phase, parameters]
       properties:
         id: {type: string, minLength: 1, maxLength: 64, pattern: '^[a-z][a-z0-9-]*$'}
-        tool_id: {type: string, enum: [validate-manifest, resource-policy, bootstrap-database, bootstrap-lost-ack, state-guard]}
+        tool_id:
+          type: string
+          enum: [validate-manifest, resource-policy, bootstrap-database, bootstrap-lost-ack, state-guard, manual-approval, cost-increase, curl]
+          x-retired-pipeline-tools: [resource-policy, bootstrap-database, bootstrap-lost-ack]
         phase: {type: string, enum: [pre_plan, plan_check, post_apply]}
         parameters:
           type: object
           additionalProperties: false
+          properties:
+            url: {type: string, maxLength: 4096}
+            method: {type: string, enum: [GET, POST]}
+            timeout_seconds: {type: integer, minimum: 1, maximum: 14400}
+            abort_on_error: {type: boolean}
+            send_context: {type: boolean}
+            query:
+              type: object
+              maxProperties: 32
+              additionalProperties: {type: string, maxLength: 256}
+          x-go-type: map[string]interface{}
     PipelineDraftCreate:
       type: object
       additionalProperties: false

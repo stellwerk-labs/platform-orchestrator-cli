@@ -123,3 +123,8 @@ The DP v4.5.0-rc.5 public tag matches9f058eb exactly. An existing public tag est
 ## 2026-12-04: Service-user role inputs
 
 - The parsed empty array remains distinguishable from omission in the generated HTTP body.
+
+
+## 2026-12-06: Pipeline RC
+
+- Run only the pipeline generator for a pipeline schema refresh. The broader CLI command tests also need their existing ignored mocks regenerated.

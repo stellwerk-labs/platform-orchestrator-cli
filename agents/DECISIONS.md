@@ -215,3 +215,8 @@ Integrate the signed preceding CLI v2.6.0-rc.2 tag at53909c5 with a normal merge
 ## 2026-12-04: Service-user role inputs
 
 - Explain the IAM default in service-user help and recommend specific roles and scopes.
+
+
+## 2026-12-06: Pipeline RC
+
+- Match the signed Core application schema byte for byte and use the explicit local source override until the exact commit is public.

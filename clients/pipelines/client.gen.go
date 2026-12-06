@@ -121,6 +121,9 @@ func (e PipelineRecipeStepPhase) Valid() bool {
 const (
 	BootstrapDatabase PipelineRecipeStepToolId = "bootstrap-database"
 	BootstrapLostAck  PipelineRecipeStepToolId = "bootstrap-lost-ack"
+	CostIncrease      PipelineRecipeStepToolId = "cost-increase"
+	Curl              PipelineRecipeStepToolId = "curl"
+	ManualApproval    PipelineRecipeStepToolId = "manual-approval"
 	ResourcePolicy    PipelineRecipeStepToolId = "resource-policy"
 	StateGuard        PipelineRecipeStepToolId = "state-guard"
 	ValidateManifest  PipelineRecipeStepToolId = "validate-manifest"
@@ -132,6 +135,12 @@ func (e PipelineRecipeStepToolId) Valid() bool {
 	case BootstrapDatabase:
 		return true
 	case BootstrapLostAck:
+		return true
+	case CostIncrease:
+		return true
+	case Curl:
+		return true
+	case ManualApproval:
 		return true
 	case ResourcePolicy:
 		return true

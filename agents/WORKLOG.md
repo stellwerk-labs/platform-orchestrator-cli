@@ -205,3 +205,8 @@ Fresh independent first-green integration review approved the merge (4 concepts,
 ## 2026-12-04: Service-user role inputs
 
 - Updated command help and exercised actual request serialization for omitted, empty and explicit role lists. The focused service-user tests and CI-pinned golangci-lint 2.11.4 passed. See `DECISIONS.md` and `LEARNINGS.md`.
+
+
+## 2026-12-06: Pipeline RC
+
+- Updated only the pipeline client and provenance. The generated package, selected command tests and API byte checks passed. See `DECISIONS.md` and `LEARNINGS.md`.

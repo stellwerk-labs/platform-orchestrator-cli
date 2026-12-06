@@ -1,19 +1,16 @@
-# Project pipeline API contract, public source
+# Project pipeline API contract, signed candidate source
 
-`spec.yaml` is byte-identical to the immutable public source below, verified by
-anonymous HTTP readback. It is the input of the existing pinned official client
-generator. This records public source provenance, not a released client or server.
+`spec.yaml` is byte-identical to the signed Core application commit below.
+It is the input of the pinned official client generator.
 
 - Repository: `stellwerk-labs/platform-orchestrator-cp`
-- Commit: `3c3207e1eb3bc87480be46d4f719f1997842e92f`
-- Qualification: `public-source`
+- Commit: `3bffb006cc55b3a273a657825422ca8ceabe803b`
+- Qualification: `signed-candidate`
 - File: `openapi/pipelines.yaml`
-- Git blob: `775ccc30516c40f9a5a2490e58289e282a023ade`
-- File SHA-256: `633c836f50e3b348a79fa3e1be76ac2d798ab4160fede99e69f99f0bf3ddc565`
-- Public URL: `https://raw.githubusercontent.com/stellwerk-labs/platform-orchestrator-cp/3c3207e1eb3bc87480be46d4f719f1997842e92f/openapi/pipelines.yaml`
+- Git blob: `55379ab8e855af9bed799d650f2822f26fd456e0`
+- File SHA-256: `28dc73686360a4a54596defd9f8fc84f69e40d374ee6bd58232d60a382eef017`
 
-This is Core's separate canonical pipeline authoring, publication, directional defaults and environment eligibility contract at Control Plane `v4.2.0-rc.3`. To the previous public contract it adds the tool `state-guard`.
-
-Regenerate through the existing repository toolchain. Normal source verification
-fetches this public revision with every local source override unset. Do not
-hand-edit the snapshot or generated client.
+The contract includes built-in manifest validation, reviewed approval
+selectors and phase-specific `curl` parameters. Verify the candidate
+using `PIPELINES_SPEC_PATH` with `make check-api-specs` until the commit is
+publicly available. Regenerate the client with `go generate ./clients/pipelines`.
