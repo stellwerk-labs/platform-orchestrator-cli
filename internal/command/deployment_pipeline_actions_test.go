@@ -24,6 +24,7 @@ const pipelineActionsOrg = "pipeline-wire"
 // service suites own permission, persistence and Runner execution assertions.
 func pipelineHTTPContext(t *testing.T, handler http.HandlerFunc) (context.Context, *httptest.Server) {
 	t.Helper()
+	t.Setenv("PO_ORG_ID", pipelineActionsOrg)
 	server := httptest.NewServer(handler)
 	t.Cleanup(server.Close)
 	ctx := withConfiguration(t.Context(), config.Config{DefaultOrg: pipelineActionsOrg})
