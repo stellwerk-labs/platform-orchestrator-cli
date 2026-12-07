@@ -186,62 +186,43 @@ class OCITest(unittest.TestCase):
         self.assertNotIn('"buildx", "build"', publisher)
         self.assertIn("client_image.reinspect", publisher)
 
-    def test_publisher_rechecks_status_before_copy_and_retains_signing(self):
-        path = ROOT / "scripts/publish-qualified-image.py"
-        source = path.read_text()
-        tree = ast.parse(source)
-        main = next(node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == "main")
-        publish_block = next(node for node in ast.walk(main) if isinstance(node, ast.With))
-        body = publish_block.body
-
-        def call_name(call):
-            return ast.unparse(call.func)
-
-        def command_call(call, command, action):
-            return (call_name(call) == "release.checked" and call.args and isinstance(call.args[0], ast.List)
-                    and [item.value for item in call.args[0].elts[:2]
-                         if isinstance(item, ast.Constant)] == [command, action])
-
-        statements = [
-            index for index, statement in enumerate(body)
-            if any(isinstance(node, ast.Call) and call_name(node) == "candidate.assert_image_absent"
-                   for node in ast.walk(statement))
+    def test_publisher_rechecks_status_before_transport_and_retains_signing(self):
+        source = (ROOT / "scripts/publish-qualified-image.py").read_text()
+        phases = [
+            "client_image.verify_archive", "client_image.reinspect", "candidate.assert_image_absent",
+            "oci_publication.push_graph", '"cosign", "sign"', '"cosign", "attest"',
         ]
-        copy_statements = [
-            index for index, statement in enumerate(body)
-            if any(isinstance(node, ast.Call) and command_call(node, "oras", "cp")
-                   for node in ast.walk(statement))
-        ]
-        self.assertEqual(len(statements), 1)
-        self.assertEqual(len(copy_statements), 1)
-        self.assertEqual(copy_statements[0], statements[0] + 2)
-
-        calls = sorted((node for node in ast.walk(main) if isinstance(node, ast.Call)), key=lambda node: node.lineno)
-        guard_line = next(node.lineno for node in calls if call_name(node) == "candidate.assert_image_absent")
-        reinspection_line = next(node.lineno for node in calls if call_name(node) == "client_image.reinspect")
-        source_reference_line = next(node.lineno for node in calls if call_name(node) == "client_oci.oci_reference")
-        copy_line = next(node.lineno for node in calls if command_call(node, "oras", "cp"))
-        sign_line = next(node.lineno for node in calls if command_call(node, "cosign", "sign"))
-        attest_line = next(node.lineno for node in calls if command_call(node, "cosign", "attest"))
-        verify_descriptor_line = next(
-            node.lineno for node in calls if call_name(node) == "release.checked"
-            and any(isinstance(item, ast.Constant) and item.value == "fetch" for item in ast.walk(node.args[0]))
-        )
-        self.assertLess(reinspection_line, source_reference_line)
-        self.assertLess(source_reference_line, guard_line)
-        self.assertLess(guard_line, copy_line)
-        self.assertLess(copy_line, verify_descriptor_line)
-        self.assertLess(verify_descriptor_line, sign_line)
-        self.assertLess(sign_line, attest_line)
-        self.assertNotIn("authenticated_absence", source)
-        self.assertNotIn("MANIFEST_UNKNOWN", source)
+        self.assertEqual([source.index(phase) for phase in phases], sorted(source.index(phase) for phase in phases))
+        self.assertNotIn('"oras", "cp"', source)
         self.assertNotIn('"buildx", "build"', source)
-        for required in (
-            "client_image.reinspect", "client_oci.oci_reference", "--from-oci-layout",
-            '"cosign", "sign"', '"cosign", "verify"', '"spdxjson"',
-            "verify_attestation",
-        ):
+        for required in ('"cosign", "verify"', '"spdxjson"', "verify_attestation"):
             self.assertIn(required, source)
+
+    def test_original_archive_identity_rejects_changed_or_symlinked_archive(self):
+        dist = self.root / "dist"
+        archive = dist / client_image.ARCHIVE
+        archive.parent.mkdir(parents=True)
+        archive.write_bytes(b"original image archive")
+        image = {"archive": client_image.archive_identity(dist)}
+        client_image.recheck_archive(dist, image)
+        receipt = {"files": {}, "image": image}
+        receipt_path = dist / "release-content.json"
+        receipt_path.write_text(json.dumps(receipt))
+        checksum = dist / "checksums.txt"
+        checksum.write_text(client_image.release.sha(receipt_path) + "  release-content.json\n")
+        client_image.release.verify_checksums(checksum, receipt, dist)
+        archive.write_bytes(b"modified image archive")
+        with self.assertRaisesRegex(ValueError, "archive changed"):
+            client_image.recheck_archive(dist, image)
+        receipt_path.write_text(json.dumps({"files": {}, "image": {"archive": client_image.archive_identity(dist)}}))
+        with self.assertRaisesRegex(ValueError, "signed checksums must bind"):
+            client_image.release.verify_checksums(checksum, receipt, dist)
+        archive.unlink()
+        replacement = self.root / "another-archive"
+        replacement.write_bytes(b"original image archive")
+        archive.symlink_to(replacement)
+        with self.assertRaisesRegex(ValueError, "invalid original"):
+            client_image.recheck_archive(dist, image)
 
     def test_publisher_uses_canonical_slsa_type_for_attest_and_verify(self):
         source = (ROOT / "scripts/publish-qualified-image.py").read_text()

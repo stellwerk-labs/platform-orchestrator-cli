@@ -354,9 +354,21 @@ class CandidateReleaseTests(unittest.TestCase):
         stable = jobs["release"]
         self.assertNotIn("--draft --release-notes", stable)
         self.assertIn("args: release --clean --release-notes=docs/releases/${{ steps.version.outputs.tag }}.md", stable)
-        original = subprocess.check_output(["git", "show", "HEAD:.github/workflows/ci.yaml"], text=True)
-        original_jobs = dict(re.findall(r"^  ([a-z-]+):\n(.*?)(?=^  [a-z-]+:\n|\Z)", original, re.M | re.S))
-        self.assertEqual(stable, original_jobs["release"])
+        verify_archive = "python3 scripts/client_image.py dist"
+        retain_archive = "Retain the original qualified OCI archive and source receipt"
+        for job in (publication, stable):
+            verify = job.index(verify_archive)
+            retain = job.index(retain_archive)
+            upload = job[retain:job.index("      - name:", retain)]
+            for path in ("dist/qualified-content/image-archive/client-image.tar", "dist/release-content.json",
+                         "dist/checksums.txt.sig", "dist/checksums.txt.pem"):
+                self.assertIn(path, upload)
+            self.assertIn("if-no-files-found: error", upload)
+            self.assertIn("compression-level: 0", upload)
+            self.assertLess(job.index("args: release --clean"), verify)
+            self.assertLess(verify, retain)
+            self.assertLess(retain, job.index("scripts/publish-qualified-image.py dist"))
+        self.assertLess(publication.index(retain_archive), release_capture)
 
     def test_cli_image_uses_version_without_v_prefix(self):
         text = Path(__file__).with_name("candidate-release.py").read_text()

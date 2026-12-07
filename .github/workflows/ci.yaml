@@ -173,6 +173,23 @@ jobs:
           GORELEASER_CURRENT_TAG: ${{ inputs.release_tag }}
           GH_PAT: ${{ github.token }}
 
+      - name: Verify the original qualified OCI archive before retention
+        run: timeout -k 5s 120s python3 scripts/client_image.py dist
+
+      - name: Retain the original qualified OCI archive and source receipt
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: cli-oci-archive-${{ github.job }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            dist/qualified-content/image-archive/client-image.tar
+            dist/release-content.json
+            dist/checksums.txt
+            dist/checksums.txt.sig
+            dist/checksums.txt.pem
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
+
       - name: Reserve candidate draft after local build and signing
         env:
           GH_TOKEN: ${{ github.token }}
@@ -444,6 +461,25 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
           GH_PAT: ${{ secrets.GH_PAT }}
+
+      - name: Verify the original qualified OCI archive before retention
+        if: steps.version.outputs.tag != ''
+        run: timeout -k 5s 120s python3 scripts/client_image.py dist
+
+      - name: Retain the original qualified OCI archive and source receipt
+        if: steps.version.outputs.tag != ''
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: cli-oci-archive-${{ github.job }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            dist/qualified-content/image-archive/client-image.tar
+            dist/release-content.json
+            dist/checksums.txt
+            dist/checksums.txt.sig
+            dist/checksums.txt.pem
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
 
       - name: Publish only the qualified stable image bytes
         if: steps.version.outputs.tag != ''
