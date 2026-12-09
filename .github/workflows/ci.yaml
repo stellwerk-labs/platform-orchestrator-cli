@@ -59,6 +59,10 @@ jobs:
             --mount "type=bind,source=$PWD,target=/checkout,readonly" \
             --entrypoint sh cli-semantic-release-contract \
             /checkout/scripts/test-release-versioning.sh
+          docker run --rm --network none \
+            --mount "type=bind,source=$PWD,target=/checkout,readonly" \
+            --entrypoint node cli-semantic-release-contract \
+            --test /checkout/scripts/verify-release-channels.test.mjs
 
   candidate-preflight:
     if: github.repository == 'stellwerk-labs/platform-orchestrator-cli' && github.event_name == 'workflow_dispatch' && contains(inputs.release_tag, '-rc.')
@@ -173,6 +177,23 @@ jobs:
           GORELEASER_CURRENT_TAG: ${{ inputs.release_tag }}
           GH_PAT: ${{ github.token }}
 
+      - name: Verify the original qualified OCI archive before retention
+        run: timeout -k 5s 120s python3 scripts/client_image.py dist
+
+      - name: Retain the original qualified OCI archive and source receipt
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: cli-oci-archive-${{ github.job }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            dist/qualified-content/image-archive/client-image.tar
+            dist/release-content.json
+            dist/checksums.txt
+            dist/checksums.txt.sig
+            dist/checksums.txt.pem
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
+
       - name: Reserve candidate draft after local build and signing
         env:
           GH_TOKEN: ${{ github.token }}
@@ -277,6 +298,11 @@ jobs:
       - name: Check known Go vulnerabilities
         run: sh scripts/check-go-security.sh
 
+      - name: Set up Helm for the installer tests
+        uses: azure/setup-helm@59b1c81c6280f5abebb1fb1bc585696daa7dfb42 # v5
+        with:
+          version: v4.3.0
+
       - name: Test
         run: go tool gotestsum --format github-actions
 
@@ -336,12 +362,14 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.release_tag || github.ref }}
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.release_tag || github.ref == 'refs/heads/main' && github.sha || github.ref }}
 
       - name: Create semantic release
         id: release
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: stellwerk-labs/semantic-release-action@b1269e93b486873118eef1646bfcd46a9d23d3a3
+        env:
+          GH_PAT: ${{ secrets.GH_PAT }}
         with:
           token: ${{ github.token }}
 
@@ -439,6 +467,25 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
           GH_PAT: ${{ secrets.GH_PAT }}
+
+      - name: Verify the original qualified OCI archive before retention
+        if: steps.version.outputs.tag != ''
+        run: timeout -k 5s 120s python3 scripts/client_image.py dist
+
+      - name: Retain the original qualified OCI archive and source receipt
+        if: steps.version.outputs.tag != ''
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: cli-oci-archive-${{ github.job }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            dist/qualified-content/image-archive/client-image.tar
+            dist/release-content.json
+            dist/checksums.txt
+            dist/checksums.txt.sig
+            dist/checksums.txt.pem
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
 
       - name: Publish only the qualified stable image bytes
         if: steps.version.outputs.tag != ''

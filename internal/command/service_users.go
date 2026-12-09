@@ -39,6 +39,8 @@ var CreateServiceUser = &cobra.Command{
 	Long: fmt.Sprintf(`Create a service user and print its bearer token.
 
 The token is returned only once. Redirect structured output directly to a secure destination.
+Omitting roles assigns the organization's Admin role. Supply roles: [] for no role assignments,
+or list only the roles and scopes the service user needs.
 The following fields can be set using --set, --set-json, or --set-yaml: %s.
 `, generateTopLevelSetFields(iam.ServiceUserCreateBody{})),
 	RunE: func(cmd *cobra.Command, _ []string) error {

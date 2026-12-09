@@ -1,25 +1,19 @@
-# Orchestrator Control Plane API contract
+# Orchestrator Control Plane API contract, public source
 
-`spec.yaml` is a byte-identical copy of the selected immutable public source
-commit and the sole input of the repository's pinned official generated client.
+`spec.yaml` is byte-identical to the immutable public source below, verified by
+anonymous HTTP readback. It is the input of the existing pinned official client
+generator. This records public source provenance, not a released client or server.
 
 - Repository: `stellwerk-labs/platform-orchestrator-cp`
-- Commit: `c5d1b57338250f375e1481d066be81b5525d2686`
+- Commit: `3c3207e1eb3bc87480be46d4f719f1997842e92f`
+- Qualification: `public-source`
 - File: `openapi/spec.yaml`
-- Git blob: `109e93fa9b4777c7e9d5c16eaf9aa9fc6690a78a`
-- File SHA-256: `8230ef5ca9a1b1c22401596e5f116789c031f8e8b726d454252f2bc093d900af`
+- Git blob: `0424d831c9e49865e8e0226037e3cc50b3b4ec12`
+- File SHA-256: `924c80f81b886477e4469297c4a1ffb8c05a2bb6ea18977359b2fa4747afaf90`
+- Public URL: `https://raw.githubusercontent.com/stellwerk-labs/platform-orchestrator-cp/3c3207e1eb3bc87480be46d4f719f1997842e92f/openapi/spec.yaml`
 
-This contract exposes deferred Provider deletion: `202 Accepted` requests
-retirement, and `deletion_requested_at` remains readable until cleanup completes.
-Existing Runner capacity/protocol fields and Module Draft interfaces are retained.
-The contract also exposes optional `has_proposed` and `default_verified` catalogue
-summaries and dedicated `deployment_logs_read` authorization for plugin logs.
-The corresponding public SDK is CP shared/v3 v3.4.0.
+This is the contract of Control Plane `v4.2.0-rc.3`. To the previous public contract it adds the plugin manifest of a package (`PluginPackagePush.plugin_manifest`, `PluginPackage.has_plugin_manifest`, `PluginInstallationEntitlement.trust_source`) and the Data Plane's Environment custody hand-over (`PUT /orgs/{orgId}/environment-custody-handoffs/{handoffId}`). Client generation does not activate execution or establish a matching installed server.
 
-The exact source commit is publicly reachable. This source pin does not prove
-that a server artifact has been released or that a running installation supports
-the new behavior. Client publication requires the qualified coordinated server
-set and ordinary public-source checks without local specification overrides.
-Regenerate through the repository's official generators; do not hand-edit the
-snapshot or generated client. IAM's automation contract is unchanged in this
-train; its verifier now checks the matching public IAM source revision.
+Regenerate through the existing repository toolchain. Normal source verification
+fetches this public revision with every local source override unset. Do not
+hand-edit the snapshot or generated client.

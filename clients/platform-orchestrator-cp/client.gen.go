@@ -60,9 +60,11 @@ func (e DeploymentAdmissionReceiptState) Valid() bool {
 
 // Defines values for DeploymentAdmissionRequestMode.
 const (
-	AdmissionModeDeploy   DeploymentAdmissionRequestMode = "deploy"
-	AdmissionModeDestroy  DeploymentAdmissionRequestMode = "destroy"
-	AdmissionModeRollback DeploymentAdmissionRequestMode = "rollback"
+	AdmissionModeDeploy       DeploymentAdmissionRequestMode = "deploy"
+	AdmissionModeDestroy      DeploymentAdmissionRequestMode = "destroy"
+	AdmissionModePlanOnly     DeploymentAdmissionRequestMode = "plan_only"
+	AdmissionModeRollback     DeploymentAdmissionRequestMode = "rollback"
+	AdmissionModeRollbackPlan DeploymentAdmissionRequestMode = "rollback_plan"
 )
 
 // Valid indicates whether the value is a known member of the DeploymentAdmissionRequestMode enum.
@@ -72,7 +74,11 @@ func (e DeploymentAdmissionRequestMode) Valid() bool {
 		return true
 	case AdmissionModeDestroy:
 		return true
+	case AdmissionModePlanOnly:
+		return true
 	case AdmissionModeRollback:
+		return true
+	case AdmissionModeRollbackPlan:
 		return true
 	default:
 		return false
@@ -496,6 +502,36 @@ func (e ModuleVersionSemanticStatus) Valid() bool {
 	}
 }
 
+// Defines values for NativeExecutionTargetReferencePipelineVersion.
+const (
+	NativeTargetPipelineV2 NativeExecutionTargetReferencePipelineVersion = "stellwerk.pipeline/v2"
+)
+
+// Valid indicates whether the value is a known member of the NativeExecutionTargetReferencePipelineVersion enum.
+func (e NativeExecutionTargetReferencePipelineVersion) Valid() bool {
+	switch e {
+	case NativeTargetPipelineV2:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for NativeExecutionTargetReferenceRuntimeVersion.
+const (
+	NativeTargetRuntimeV2 NativeExecutionTargetReferenceRuntimeVersion = "stellwerk.runner.rollout/v2"
+)
+
+// Valid indicates whether the value is a known member of the NativeExecutionTargetReferenceRuntimeVersion enum.
+func (e NativeExecutionTargetReferenceRuntimeVersion) Valid() bool {
+	switch e {
+	case NativeTargetRuntimeV2:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for OrganizationStatus.
 const (
 	OrganizationStatusActive       OrganizationStatus = "active"
@@ -514,6 +550,21 @@ func (e OrganizationStatus) Valid() bool {
 	case OrganizationStatusDeleted:
 		return true
 	case OrganizationStatusDeleting:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for PipelineReferenceBuiltin.
+const (
+	Default PipelineReferenceBuiltin = "default"
+)
+
+// Valid indicates whether the value is a known member of the PipelineReferenceBuiltin enum.
+func (e PipelineReferenceBuiltin) Valid() bool {
+	switch e {
+	case Default:
 		return true
 	default:
 		return false
@@ -609,22 +660,22 @@ func (e PluginContractLevel) Valid() bool {
 
 // Defines values for PluginContributionMode.
 const (
-	Full       PluginContributionMode = "full"
-	Hidden     PluginContributionMode = "hidden"
-	ReadOnly   PluginContributionMode = "read_only"
-	SafetyOnly PluginContributionMode = "safety_only"
+	PluginContributionModeFull       PluginContributionMode = "full"
+	PluginContributionModeHidden     PluginContributionMode = "hidden"
+	PluginContributionModeReadOnly   PluginContributionMode = "read_only"
+	PluginContributionModeSafetyOnly PluginContributionMode = "safety_only"
 )
 
 // Valid indicates whether the value is a known member of the PluginContributionMode enum.
 func (e PluginContributionMode) Valid() bool {
 	switch e {
-	case Full:
+	case PluginContributionModeFull:
 		return true
-	case Hidden:
+	case PluginContributionModeHidden:
 		return true
-	case ReadOnly:
+	case PluginContributionModeReadOnly:
 		return true
-	case SafetyOnly:
+	case PluginContributionModeSafetyOnly:
 		return true
 	default:
 		return false
@@ -702,10 +753,11 @@ func (e PluginContributionUiSdkVersion) Valid() bool {
 
 // Defines values for PluginDeploymentReadRequestKind.
 const (
-	PluginDeploymentReadRequestKindDeployment PluginDeploymentReadRequestKind = "deployment"
-	PluginDeploymentReadRequestKindDispatch   PluginDeploymentReadRequestKind = "dispatch"
-	PluginDeploymentReadRequestKindPlan       PluginDeploymentReadRequestKind = "plan"
-	PluginDeploymentReadRequestKindReadiness  PluginDeploymentReadRequestKind = "readiness"
+	PluginDeploymentReadRequestKindDeployment      PluginDeploymentReadRequestKind = "deployment"
+	PluginDeploymentReadRequestKindDispatch        PluginDeploymentReadRequestKind = "dispatch"
+	PluginDeploymentReadRequestKindPipelineChoices PluginDeploymentReadRequestKind = "pipeline_choices"
+	PluginDeploymentReadRequestKindPlan            PluginDeploymentReadRequestKind = "plan"
+	PluginDeploymentReadRequestKindReadiness       PluginDeploymentReadRequestKind = "readiness"
 )
 
 // Valid indicates whether the value is a known member of the PluginDeploymentReadRequestKind enum.
@@ -714,6 +766,8 @@ func (e PluginDeploymentReadRequestKind) Valid() bool {
 	case PluginDeploymentReadRequestKindDeployment:
 		return true
 	case PluginDeploymentReadRequestKindDispatch:
+		return true
+	case PluginDeploymentReadRequestKindPipelineChoices:
 		return true
 	case PluginDeploymentReadRequestKindPlan:
 		return true
@@ -949,6 +1003,24 @@ func (e PluginInstallationDiagnosticCode) Valid() bool {
 	}
 }
 
+// Defines values for PluginInstallationEntitlementTrustSource.
+const (
+	PluginInstallationEntitlementTrustSourceOperatorFile PluginInstallationEntitlementTrustSource = "operator_file"
+	PluginInstallationEntitlementTrustSourcePackage      PluginInstallationEntitlementTrustSource = "package"
+)
+
+// Valid indicates whether the value is a known member of the PluginInstallationEntitlementTrustSource enum.
+func (e PluginInstallationEntitlementTrustSource) Valid() bool {
+	switch e {
+	case PluginInstallationEntitlementTrustSourceOperatorFile:
+		return true
+	case PluginInstallationEntitlementTrustSourcePackage:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for PluginModuleOperationReceiptState.
 const (
 	PluginModuleOperationReceiptStateActive   PluginModuleOperationReceiptState = "active"
@@ -1159,12 +1231,88 @@ func (e ResourceTypeCatalogueStatus) Valid() bool {
 	}
 }
 
+// Defines values for RunnerExecutionCatalogueContractVersion.
+const (
+	StellwerkRunnerCataloguev1 RunnerExecutionCatalogueContractVersion = "stellwerk.runner.catalogue/v1"
+)
+
+// Valid indicates whether the value is a known member of the RunnerExecutionCatalogueContractVersion enum.
+func (e RunnerExecutionCatalogueContractVersion) Valid() bool {
+	switch e {
+	case StellwerkRunnerCataloguev1:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for RunnerExecutionCatalogueRuntimeVersion.
+const (
+	StellwerkRunnerRolloutv1 RunnerExecutionCatalogueRuntimeVersion = "stellwerk.runner.rollout/v1"
+	StellwerkRunnerRolloutv2 RunnerExecutionCatalogueRuntimeVersion = "stellwerk.runner.rollout/v2"
+)
+
+// Valid indicates whether the value is a known member of the RunnerExecutionCatalogueRuntimeVersion enum.
+func (e RunnerExecutionCatalogueRuntimeVersion) Valid() bool {
+	switch e {
+	case StellwerkRunnerRolloutv1:
+		return true
+	case StellwerkRunnerRolloutv2:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for RunnerExecutionToolPhase.
+const (
+	PlanCheck RunnerExecutionToolPhase = "plan_check"
+	PostApply RunnerExecutionToolPhase = "post_apply"
+	PrePlan   RunnerExecutionToolPhase = "pre_plan"
+)
+
+// Valid indicates whether the value is a known member of the RunnerExecutionToolPhase enum.
+func (e RunnerExecutionToolPhase) Valid() bool {
+	switch e {
+	case PlanCheck:
+		return true
+	case PostApply:
+		return true
+	case PrePlan:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for RunnerExecutionToolRetry.
+const (
+	RunnerExecutionToolRetryReadOnly RunnerExecutionToolRetry = "read_only"
+	RunnerExecutionToolRetryReceipt  RunnerExecutionToolRetry = "receipt"
+	RunnerExecutionToolRetryUnsafe   RunnerExecutionToolRetry = "unsafe"
+)
+
+// Valid indicates whether the value is a known member of the RunnerExecutionToolRetry enum.
+func (e RunnerExecutionToolRetry) Valid() bool {
+	switch e {
+	case RunnerExecutionToolRetryReadOnly:
+		return true
+	case RunnerExecutionToolRetryReceipt:
+		return true
+	case RunnerExecutionToolRetryUnsafe:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for RunnerType.
 const (
 	RunnerTypeKubernetes      RunnerType = "kubernetes"
 	RunnerTypeKubernetesAgent RunnerType = "kubernetes-agent"
 	RunnerTypeKubernetesEks   RunnerType = "kubernetes-eks"
 	RunnerTypeKubernetesGke   RunnerType = "kubernetes-gke"
+	RunnerTypeNativeAgent     RunnerType = "native-agent"
 	RunnerTypeServerlessEcs   RunnerType = "serverless-ecs"
 )
 
@@ -1178,6 +1326,8 @@ func (e RunnerType) Valid() bool {
 	case RunnerTypeKubernetesEks:
 		return true
 	case RunnerTypeKubernetesGke:
+		return true
+	case RunnerTypeNativeAgent:
 		return true
 	case RunnerTypeServerlessEcs:
 		return true
@@ -1587,6 +1737,15 @@ type CoreModuleVersionPage struct {
 	NextPageToken *string                   `json:"next_page_token,omitempty"`
 }
 
+// DeploymentAdmissionExternalDispatch defines model for DeploymentAdmissionExternalDispatch.
+type DeploymentAdmissionExternalDispatch struct {
+	DispatchId    string             `json:"dispatch_id"`
+	Fence         int64              `json:"fence"`
+	OperationId   openapi_types.UUID `json:"operation_id"`
+	PluginId      string             `json:"plugin_id"`
+	RequestDigest string             `json:"request_digest"`
+}
+
 // DeploymentAdmissionReceipt defines model for DeploymentAdmissionReceipt.
 type DeploymentAdmissionReceipt struct {
 	AdmissionId     openapi_types.UUID              `json:"admission_id"`
@@ -1613,14 +1772,27 @@ type DeploymentAdmissionRequest struct {
 	ConfirmedRestrictedVersionUuids *[]openapi_types.UUID `json:"confirmed_restricted_version_uuids,omitempty"`
 
 	// DraftTestSnapshots Explicit exact subset of module_versions whose UUIDs identify immutable Draft test snapshots bound to this Environment. Omission never turns an unknown published Version into a test. Fresh selections require current Module authoring authority.
-	DraftTestSnapshots *map[string]openapi_types.UUID `json:"draft_test_snapshots,omitempty"`
-	EnvironmentUuid    openapi_types.UUID             `json:"environment_uuid"`
-	Mode               DeploymentAdmissionRequestMode `json:"mode"`
+	DraftTestSnapshots *map[string]openapi_types.UUID       `json:"draft_test_snapshots,omitempty"`
+	EnvironmentUuid    openapi_types.UUID                   `json:"environment_uuid"`
+	ExternalDispatch   *DeploymentAdmissionExternalDispatch `json:"external_dispatch,omitempty"`
+	Mode               DeploymentAdmissionRequestMode       `json:"mode"`
 
 	// ModuleVersions Exact resolved Module UUID to Version UUID graph admitted for execution.
 	ModuleVersions map[string]openapi_types.UUID `json:"module_versions"`
-	ProjectUuid    openapi_types.UUID            `json:"project_uuid"`
-	RequestDigest  string                        `json:"request_digest"`
+
+	// NativeAdmissionWatermark Latest Core-checked non-absent Native admission known by the Data Plane. Omitted only for the first Native admission or historical legacy requests; it is not a state-head identifier.
+	NativeAdmissionWatermark *NativeAdmissionWatermark `json:"native_admission_watermark,omitempty"`
+
+	// NativeTarget Exact native Runner authority and typed state-configuration identity. The digest is not rendered backend HCL or retained artifact storage identity.
+	NativeTarget *NativeExecutionTargetReference `json:"native_target,omitempty"`
+	Pipeline     *struct {
+		Digest     string             `json:"digest"`
+		PipelineId openapi_types.UUID `json:"pipeline_id"`
+		Version    int                `json:"version"`
+		VersionId  openapi_types.UUID `json:"version_id"`
+	} `json:"pipeline,omitempty"`
+	ProjectUuid   openapi_types.UUID `json:"project_uuid"`
+	RequestDigest string             `json:"request_digest"`
 }
 
 // DeploymentAdmissionRequestMode defines model for DeploymentAdmissionRequest.Mode.
@@ -1673,6 +1845,9 @@ type Environment struct {
 
 	// Labels Labels used by module policy and add-on selectors.
 	Labels map[string]string `json:"labels,omitempty"`
+
+	// NativeFirstEligible Server-owned Native-first eligibility established only at Environment creation by its selected Native Runner rule. It is never enabled by refresh, labels or deployment input.
+	NativeFirstEligible *bool `json:"native_first_eligible,omitempty"`
 
 	// ProjectId Project identifier
 	//
@@ -1729,6 +1904,48 @@ type EnvironmentCreateBody struct {
 
 	// Labels Labels used by module policy and add-on selectors.
 	Labels map[string]string `json:"labels,omitempty"`
+}
+
+// EnvironmentCustodyHandoff defines model for EnvironmentCustodyHandoff.
+type EnvironmentCustodyHandoff struct {
+	ActorId openapi_types.UUID `json:"actor_id"`
+
+	// AdmissionEpoch The Environment admission epoch the hand-over advanced to. Omitted for a dry run.
+	AdmissionEpoch *int64 `json:"admission_epoch,omitempty"`
+
+	// CreatedAt Omitted for a dry run.
+	CreatedAt       *time.Time         `json:"created_at,omitempty"`
+	DryRun          bool               `json:"dry_run"`
+	EnvironmentUuid openapi_types.UUID `json:"environment_uuid"`
+	FromRunnerId    string             `json:"from_runner_id"`
+	FromRunnerUuid  openapi_types.UUID `json:"from_runner_uuid"`
+	HandoffId       openapi_types.UUID `json:"handoff_id"`
+
+	// NativeTarget Exact native Runner authority and typed state-configuration identity. The digest is not rendered backend HCL or retained artifact storage identity.
+	NativeTarget NativeExecutionTargetReference `json:"native_target"`
+	ProjectUuid  openapi_types.UUID             `json:"project_uuid"`
+	Reason       string                         `json:"reason"`
+
+	// Replayed True when this is the stored record of an identical earlier request.
+	Replayed bool `json:"replayed"`
+}
+
+// EnvironmentCustodyHandoffRequest defines model for EnvironmentCustodyHandoffRequest.
+type EnvironmentCustodyHandoffRequest struct {
+	// ActorId The user who asked for the hand-over and is its audit record.
+	ActorId openapi_types.UUID `json:"actor_id"`
+
+	// DryRun Run every check and write nothing.
+	DryRun          *bool              `json:"dry_run,omitempty"`
+	EnvironmentUuid openapi_types.UUID `json:"environment_uuid"`
+
+	// FromRunnerUuid The Environment's current Runner as the Data Plane verified it.
+	FromRunnerUuid openapi_types.UUID `json:"from_runner_uuid"`
+
+	// NativeTarget Exact native Runner authority and typed state-configuration identity. The digest is not rendered backend HCL or retained artifact storage identity.
+	NativeTarget NativeExecutionTargetReference `json:"native_target"`
+	ProjectUuid  openapi_types.UUID             `json:"project_uuid"`
+	Reason       string                         `json:"reason"`
 }
 
 // EnvironmentDeletionImpact defines model for EnvironmentDeletionImpact.
@@ -2291,10 +2508,16 @@ type InternalRunner struct {
 	//
 	// Example: 2023-01-01T00:00:00Z
 	UpdatedAt time.Time `json:"updated_at"`
+
+	// Uuid The server-issued immutable identity of this runner registration. Recreating a deleted runner creates a new identity.
+	Uuid *openapi_types.UUID `json:"uuid,omitempty"`
 }
 
 // K8sAgentRunnerConfiguration Runner configuration for a Kubernetes Agent.
 type K8sAgentRunnerConfiguration struct {
+	// Capabilities Operator-declared execution and connectivity capabilities of the configured Runner image and site. Omission preserves existing capabilities on update; null clears them on update only. Bundled software does not imply network access.
+	Capabilities *[]string `json:"capabilities,omitempty"`
+
 	// Job Properties of the Kubernetes Runner Job.
 	Job K8sRunnerJobConfig `json:"job"`
 
@@ -2308,6 +2531,9 @@ type K8sAgentRunnerConfiguration struct {
 	// MaxParallelJobs Maximum concurrent jobs across all Environments using this Runner. Omission preserves unlimited legacy admission. Reducing the limit drains existing jobs before new admission.
 	MaxParallelJobs *int `json:"max_parallel_jobs,omitempty"`
 
+	// NativeExecution Operator-approved public inventory. The digest binds private local configuration and executable bytes; it cannot be reconstructed from this projection. This metadata does not enroll a site or enable native execution by itself.
+	NativeExecution *RunnerExecutionCatalogue `json:"native_execution,omitempty"`
+
 	// SupportedProtocols Protocols explicitly supported by the configured Runner image. Observation requires environment-observation/v1.
 	SupportedProtocols *[]string `json:"supported_protocols,omitempty"`
 
@@ -2317,6 +2543,9 @@ type K8sAgentRunnerConfiguration struct {
 
 // K8sAgentRunnerConfigurationUpdateBody Object to update an existing runner configuration for a Kubernetes Agent.
 type K8sAgentRunnerConfigurationUpdateBody struct {
+	// Capabilities Operator-declared execution and connectivity capabilities of the configured Runner image and site. Omission preserves existing capabilities on update; null clears them on update only. Bundled software does not imply network access.
+	Capabilities *[]string `json:"capabilities,omitempty"`
+
 	// Job Properties of the Kubernetes Runner Job.
 	Job *K8sRunnerJobConfig `json:"job,omitempty"`
 
@@ -2329,6 +2558,9 @@ type K8sAgentRunnerConfigurationUpdateBody struct {
 
 	// MaxParallelJobs Maximum concurrent jobs across all Environments using this Runner. Omission preserves the configured value. Explicit null clears the limit to unlimited. Reducing the limit drains existing jobs before new admission.
 	MaxParallelJobs *int `json:"max_parallel_jobs,omitempty"`
+
+	// NativeExecution Approved native execution inventory, limited to 64 KiB. Omission preserves it on update; explicit null clears it on update only. Dependent protocols and capabilities must remain consistent.
+	NativeExecution *RunnerExecutionCatalogue `json:"native_execution,omitempty"`
 
 	// SupportedProtocols Protocols explicitly supported by the configured Runner image. Omission preserves the configured value. Null clears the opt-in; an empty array declares no protocols. Observation requires environment-observation/v1.
 	SupportedProtocols *[]string `json:"supported_protocols,omitempty"`
@@ -2346,6 +2578,9 @@ type K8sAgentRunnerKey = string
 
 // K8sEksRunnerConfiguration Runner configuration for an EKS cluster.
 type K8sEksRunnerConfiguration struct {
+	// Capabilities Operator-declared execution and connectivity capabilities of the configured Runner image and site. Omission preserves existing capabilities on update; null clears them on update only. Bundled software does not imply network access.
+	Capabilities *[]string `json:"capabilities,omitempty"`
+
 	// Cluster Configuration to access an EKS cluster.
 	Cluster K8sRunnerEksCluster `json:"cluster"`
 
@@ -2354,6 +2589,9 @@ type K8sEksRunnerConfiguration struct {
 
 	// MaxParallelJobs Maximum concurrent jobs across all Environments using this Runner. Omission preserves unlimited legacy admission. Reducing the limit drains existing jobs before new admission.
 	MaxParallelJobs *int `json:"max_parallel_jobs,omitempty"`
+
+	// NativeExecution Operator-approved public inventory. The digest binds private local configuration and executable bytes; it cannot be reconstructed from this projection. This metadata does not enroll a site or enable native execution by itself.
+	NativeExecution *RunnerExecutionCatalogue `json:"native_execution,omitempty"`
 
 	// SupportedProtocols Protocols explicitly supported by the configured Runner image. Observation requires environment-observation/v1.
 	SupportedProtocols *[]string `json:"supported_protocols,omitempty"`
@@ -2364,6 +2602,9 @@ type K8sEksRunnerConfiguration struct {
 
 // K8sEksRunnerConfigurationUpdateBody Object to update an existing runner configuration for an EKS cluster.
 type K8sEksRunnerConfigurationUpdateBody struct {
+	// Capabilities Operator-declared execution and connectivity capabilities of the configured Runner image and site. Omission preserves existing capabilities on update; null clears them on update only. Bundled software does not imply network access.
+	Capabilities *[]string `json:"capabilities,omitempty"`
+
 	// Cluster Configuration to access an EKS cluster.
 	Cluster *K8sRunnerEksCluster `json:"cluster,omitempty"`
 
@@ -2372,6 +2613,9 @@ type K8sEksRunnerConfigurationUpdateBody struct {
 
 	// MaxParallelJobs Maximum concurrent jobs across all Environments using this Runner. Omission preserves the configured value. Explicit null clears the limit to unlimited. Reducing the limit drains existing jobs before new admission.
 	MaxParallelJobs *int `json:"max_parallel_jobs,omitempty"`
+
+	// NativeExecution Approved native execution inventory, limited to 64 KiB. Omission preserves it on update; explicit null clears it on update only. Dependent protocols and capabilities must remain consistent.
+	NativeExecution *RunnerExecutionCatalogue `json:"native_execution,omitempty"`
 
 	// SupportedProtocols Protocols explicitly supported by the configured Runner image. Omission preserves the configured value. Null clears the opt-in; an empty array declares no protocols. Observation requires environment-observation/v1.
 	SupportedProtocols *[]string `json:"supported_protocols,omitempty"`
@@ -2382,6 +2626,9 @@ type K8sEksRunnerConfigurationUpdateBody struct {
 
 // K8sGkeRunnerConfiguration Runner configuration for a GKE cluster.
 type K8sGkeRunnerConfiguration struct {
+	// Capabilities Operator-declared execution and connectivity capabilities of the configured Runner image and site. Omission preserves existing capabilities on update; null clears them on update only. Bundled software does not imply network access.
+	Capabilities *[]string `json:"capabilities,omitempty"`
+
 	// Cluster Configuration to access a GKE cluster.
 	Cluster K8sRunnerGkeCluster `json:"cluster"`
 
@@ -2390,6 +2637,9 @@ type K8sGkeRunnerConfiguration struct {
 
 	// MaxParallelJobs Maximum concurrent jobs across all Environments using this Runner. Omission preserves unlimited legacy admission. Reducing the limit drains existing jobs before new admission.
 	MaxParallelJobs *int `json:"max_parallel_jobs,omitempty"`
+
+	// NativeExecution Operator-approved public inventory. The digest binds private local configuration and executable bytes; it cannot be reconstructed from this projection. This metadata does not enroll a site or enable native execution by itself.
+	NativeExecution *RunnerExecutionCatalogue `json:"native_execution,omitempty"`
 
 	// SupportedProtocols Protocols explicitly supported by the configured Runner image. Observation requires environment-observation/v1.
 	SupportedProtocols *[]string `json:"supported_protocols,omitempty"`
@@ -2400,6 +2650,9 @@ type K8sGkeRunnerConfiguration struct {
 
 // K8sGkeRunnerConfigurationUpdateBody Object to update an existing runner configuration for a GKE cluster.
 type K8sGkeRunnerConfigurationUpdateBody struct {
+	// Capabilities Operator-declared execution and connectivity capabilities of the configured Runner image and site. Omission preserves existing capabilities on update; null clears them on update only. Bundled software does not imply network access.
+	Capabilities *[]string `json:"capabilities,omitempty"`
+
 	// Cluster Configuration to access a GKE cluster.
 	Cluster *K8sRunnerGkeCluster `json:"cluster,omitempty"`
 
@@ -2408,6 +2661,9 @@ type K8sGkeRunnerConfigurationUpdateBody struct {
 
 	// MaxParallelJobs Maximum concurrent jobs across all Environments using this Runner. Omission preserves the configured value. Explicit null clears the limit to unlimited. Reducing the limit drains existing jobs before new admission.
 	MaxParallelJobs *int `json:"max_parallel_jobs,omitempty"`
+
+	// NativeExecution Approved native execution inventory, limited to 64 KiB. Omission preserves it on update; explicit null clears it on update only. Dependent protocols and capabilities must remain consistent.
+	NativeExecution *RunnerExecutionCatalogue `json:"native_execution,omitempty"`
 
 	// SupportedProtocols Protocols explicitly supported by the configured Runner image. Omission preserves the configured value. Null clears the opt-in; an empty array declares no protocols. Observation requires environment-observation/v1.
 	SupportedProtocols *[]string `json:"supported_protocols,omitempty"`
@@ -2418,6 +2674,9 @@ type K8sGkeRunnerConfigurationUpdateBody struct {
 
 // K8sRunnerConfiguration Runner configuration for a Kubernetes cluster.
 type K8sRunnerConfiguration struct {
+	// Capabilities Operator-declared execution and connectivity capabilities of the configured Runner image and site. Omission preserves existing capabilities on update; null clears them on update only. Bundled software does not imply network access.
+	Capabilities *[]string `json:"capabilities,omitempty"`
+
 	// Cluster Configuration to obtain access token to a generic K8s cluster with auth
 	Cluster K8sRunnerK8sCluster `json:"cluster"`
 
@@ -2426,6 +2685,9 @@ type K8sRunnerConfiguration struct {
 
 	// MaxParallelJobs Maximum concurrent jobs across all Environments using this Runner. Omission preserves unlimited legacy admission. Reducing the limit drains existing jobs before new admission.
 	MaxParallelJobs *int `json:"max_parallel_jobs,omitempty"`
+
+	// NativeExecution Operator-approved public inventory. The digest binds private local configuration and executable bytes; it cannot be reconstructed from this projection. This metadata does not enroll a site or enable native execution by itself.
+	NativeExecution *RunnerExecutionCatalogue `json:"native_execution,omitempty"`
 
 	// SupportedProtocols Protocols explicitly supported by the configured Runner image. Observation requires environment-observation/v1.
 	SupportedProtocols *[]string `json:"supported_protocols,omitempty"`
@@ -2436,6 +2698,9 @@ type K8sRunnerConfiguration struct {
 
 // K8sRunnerConfigurationUpdateBody Object to update an existing runner configuration for a Kubernetes cluster.
 type K8sRunnerConfigurationUpdateBody struct {
+	// Capabilities Operator-declared execution and connectivity capabilities of the configured Runner image and site. Omission preserves existing capabilities on update; null clears them on update only. Bundled software does not imply network access.
+	Capabilities *[]string `json:"capabilities,omitempty"`
+
 	// Cluster Configuration to obtain access token to a generic K8s cluster with auth
 	Cluster *K8sRunnerK8sCluster `json:"cluster,omitempty"`
 
@@ -2444,6 +2709,9 @@ type K8sRunnerConfigurationUpdateBody struct {
 
 	// MaxParallelJobs Maximum concurrent jobs across all Environments using this Runner. Omission preserves the configured value. Explicit null clears the limit to unlimited. Reducing the limit drains existing jobs before new admission.
 	MaxParallelJobs *int `json:"max_parallel_jobs,omitempty"`
+
+	// NativeExecution Approved native execution inventory, limited to 64 KiB. Omission preserves it on update; explicit null clears it on update only. Dependent protocols and capabilities must remain consistent.
+	NativeExecution *RunnerExecutionCatalogue `json:"native_execution,omitempty"`
 
 	// SupportedProtocols Protocols explicitly supported by the configured Runner image. Omission preserves the configured value. Null clears the opt-in; an empty array declares no protocols. Observation requires environment-observation/v1.
 	SupportedProtocols *[]string `json:"supported_protocols,omitempty"`
@@ -3650,6 +3918,73 @@ type ModuleVersionUsageEnvironment struct {
 	ProjectId       string             `json:"project_id"`
 }
 
+// NativeAdmissionWatermark Latest Core-checked non-absent Native admission known by the Data Plane. Omitted only for the first Native admission or historical legacy requests; it is not a state-head identifier.
+type NativeAdmissionWatermark struct {
+	AdmissionId openapi_types.UUID `json:"admission_id"`
+	Epoch       int64              `json:"epoch"`
+}
+
+// NativeAgentRunnerConfiguration A runtime-independent native pool registration. Create requires approved inventory, capabilities and v2 pipeline protocols. Responses preserve absence after explicit clears. The public key, capacity and registration identity remain retained; metadata alone does not activate execution.
+type NativeAgentRunnerConfiguration struct {
+	Capabilities *[]string `json:"capabilities,omitempty"`
+
+	// Key A public ed25519 key in PEM format. The caller must hold the matching private key.
+	//
+	// Example: -----BEGIN PUBLIC KEY-----
+	// MCowBQYDK2VwAyEAc5dgCx4ano39JT0XgTsHnts3jej+5xl7ZAwSIrKpef0=
+	// -----END PUBLIC KEY-----
+	Key K8sAgentRunnerKey `json:"key"`
+
+	// MaxParallelJobs Explicit admission limit for the logical native pool. There is no unlimited native default. Updating this limit does not stop already admitted work.
+	MaxParallelJobs int `json:"max_parallel_jobs"`
+
+	// NativeExecution Operator-approved public inventory. The digest binds private local configuration and executable bytes; it cannot be reconstructed from this projection. This metadata does not enroll a site or enable native execution by itself.
+	NativeExecution *RunnerExecutionCatalogue `json:"native_execution,omitempty"`
+
+	// SupportedProtocols Create requires stellwerk.pipeline/v2 and stellwerk.pipeline.plan-apply/v2. Their legacy v1 variants are forbidden. This field may be absent after clearing a disabled registration.
+	SupportedProtocols *[]string `json:"supported_protocols,omitempty"`
+
+	// Type The Runner type.
+	Type RunnerType `json:"type"`
+}
+
+// NativeAgentRunnerConfigurationUpdateBody Updates a retained native registration. Omission preserves fields; clearing only native_execution disables new native admission. Key and capacity cannot be cleared.
+type NativeAgentRunnerConfigurationUpdateBody struct {
+	Capabilities *[]string `json:"capabilities,omitempty"`
+
+	// Key A public ed25519 key in PEM format. The caller must hold the matching private key.
+	//
+	// Example: -----BEGIN PUBLIC KEY-----
+	// MCowBQYDK2VwAyEAc5dgCx4ano39JT0XgTsHnts3jej+5xl7ZAwSIrKpef0=
+	// -----END PUBLIC KEY-----
+	Key                *K8sAgentRunnerKey        `json:"key,omitempty"`
+	MaxParallelJobs    *int                      `json:"max_parallel_jobs,omitempty"`
+	NativeExecution    *RunnerExecutionCatalogue `json:"native_execution,omitempty"`
+	SupportedProtocols *[]string                 `json:"supported_protocols,omitempty"`
+
+	// Type The Runner type.
+	Type RunnerType `json:"type"`
+}
+
+// NativeExecutionTargetReference Exact native Runner authority and typed state-configuration identity. The digest is not rendered backend HCL or retained artifact storage identity.
+type NativeExecutionTargetReference struct {
+	PipelineVersion NativeExecutionTargetReferencePipelineVersion `json:"pipeline_version"`
+	RunnerId        string                                        `json:"runner_id"`
+	RunnerUuid      openapi_types.UUID                            `json:"runner_uuid"`
+	RuntimeVersion  NativeExecutionTargetReferenceRuntimeVersion  `json:"runtime_version"`
+
+	// StateBackendType Type of the Terraform Backend used by the runner.
+	StateBackendType         StateStorageType `json:"state_backend_type"`
+	StateConfigurationDigest string           `json:"state_configuration_digest"`
+	ToolsDigest              string           `json:"tools_digest"`
+}
+
+// NativeExecutionTargetReferencePipelineVersion defines model for NativeExecutionTargetReference.PipelineVersion.
+type NativeExecutionTargetReferencePipelineVersion string
+
+// NativeExecutionTargetReferenceRuntimeVersion defines model for NativeExecutionTargetReference.RuntimeVersion.
+type NativeExecutionTargetReferenceRuntimeVersion string
+
 // Organization The internal state of an organization known by the control plane.
 type Organization struct {
 	// CreatedAt The date and time when the org state was created.
@@ -3692,6 +4027,16 @@ type Organization struct {
 //
 // Example: active
 type OrganizationStatus string
+
+// PipelineReference defines model for PipelineReference.
+type PipelineReference struct {
+	Builtin   *PipelineReferenceBuiltin `json:"builtin,omitempty"`
+	Digest    string                    `json:"digest"`
+	VersionId *openapi_types.UUID       `json:"version_id,omitempty"`
+}
+
+// PipelineReferenceBuiltin defines model for PipelineReference.Builtin.
+type PipelineReferenceBuiltin string
 
 // PluginAuditEvent defines model for PluginAuditEvent.
 type PluginAuditEvent struct {
@@ -3881,18 +4226,24 @@ type PluginDeploymentReadRequest struct {
 		EnvId     string `json:"env_id"`
 		ProjectId string `json:"project_id"`
 	} `json:"environments"`
-	GrantFence *int64                          `json:"grant_fence,omitempty"`
-	Kind       PluginDeploymentReadRequestKind `json:"kind"`
+	ForwardOnly *bool                           `json:"forward_only,omitempty"`
+	GrantFence  *int64                          `json:"grant_fence,omitempty"`
+	Kind        PluginDeploymentReadRequestKind `json:"kind"`
 
 	// ModuleVersions For plan only. Module slug or UUID to exact immutable Version UUID. Core supplies the corresponding version coordinate and artifact digest.
 	ModuleVersions *map[string]openapi_types.UUID `json:"module_versions,omitempty"`
 
 	// OperationId Background inspection uses this immutable grant and grant_fence instead of a user proof. Current actor authorization is always rechecked.
 	OperationId *openapi_types.UUID    `json:"operation_id,omitempty"`
+	Pipeline    *PipelineReference     `json:"pipeline,omitempty"`
 	Proof       *PluginDelegationProof `json:"proof,omitempty"`
 
 	// RequestId Required for background inspection. Preserve across retries of the same logical inspection.
-	RequestId *string `json:"request_id,omitempty"`
+	RequestId        *string            `json:"request_id,omitempty"`
+	RollbackPipeline *PipelineReference `json:"rollback_pipeline,omitempty"`
+
+	// UseRollbackDefault Explicit opt-in during plan preparation to resolve a missing rollback pipeline from its own configured default. Absent or false retains legacy explicit rollback selection.
+	UseRollbackDefault bool `json:"use_rollback_default,omitempty"`
 }
 
 // PluginDeploymentReadRequestKind defines model for PluginDeploymentReadRequest.Kind.
@@ -3913,6 +4264,7 @@ type PluginDeploymentSubmitRequest struct {
 	FirstForwardDeploymentId *openapi_types.UUID               `json:"first_forward_deployment_id,omitempty"`
 	GrantFence               int64                             `json:"grant_fence"`
 	Mode                     PluginDeploymentSubmitRequestMode `json:"mode"`
+	Pipeline                 *PipelineReference                `json:"pipeline,omitempty"`
 	Plan                     *struct {
 		Fingerprint    string                        `json:"fingerprint"`
 		ModuleVersions map[string]openapi_types.UUID `json:"module_versions"`
@@ -4167,7 +4519,13 @@ type PluginInstallationEntitlement struct {
 
 	// InstallationGrant An imported grant as an operator sees it. Core decides with the grant that covers an organization; plugins see only the non-secret feature projection.
 	InstallationGrant *PluginEntitlementGrant `json:"installation_grant,omitempty"`
+
+	// TrustSource The trust Core verifies the installation's licences against: package while the served package's manifest brings licence trust, which then replaces the operator's trust file for this plugin, operator_file otherwise. A package trust of another class than Core's entitlement mode verifies no grant; they show untrusted.
+	TrustSource PluginInstallationEntitlementTrustSource `json:"trust_source"`
 }
+
+// PluginInstallationEntitlementTrustSource The trust Core verifies the installation's licences against: package while the served package's manifest brings licence trust, which then replaces the operator's trust file for this plugin, operator_file otherwise. A package trust of another class than Core's entitlement mode verifies no grant; they show untrusted.
+type PluginInstallationEntitlementTrustSource string
 
 // PluginInstallationIdentity defines model for PluginInstallationIdentity.
 type PluginInstallationIdentity struct {
@@ -4325,8 +4683,17 @@ type PluginOperationIntent struct {
 		EnvironmentId openapi_types.UUID `json:"environment_id"`
 		ProjectId     openapi_types.UUID `json:"project_id"`
 	} `json:"environments"`
-	Fingerprint string               `json:"fingerprint"`
+	Fingerprint string `json:"fingerprint"`
+
+	// ForwardOnly Explicit reviewed opt-out from rollback; absence identifies a retained legacy operation.
+	ForwardOnly *bool                `json:"forward_only,omitempty"`
 	Modules     []openapi_types.UUID `json:"modules"`
+	Pipelines   *[]struct {
+		EnvironmentUuid openapi_types.UUID `json:"environment_uuid"`
+		Forward         PipelineReference  `json:"forward"`
+		ProjectUuid     openapi_types.UUID `json:"project_uuid"`
+		Rollback        *PipelineReference `json:"rollback,omitempty"`
+	} `json:"pipelines,omitempty"`
 
 	// TargetVersions Exact Module UUID to immutable target Version UUID binding, with exactly one entry for every frozen Module.
 	TargetVersions map[string]openapi_types.UUID `json:"target_versions"`
@@ -4357,11 +4724,14 @@ type PluginOrganizationModePut struct {
 
 // PluginPackage defines model for PluginPackage.
 type PluginPackage struct {
-	CreatedAt      time.Time          `json:"created_at"`
-	CreatedBy      openapi_types.UUID `json:"created_by"`
-	Manifest       json.RawMessage    `json:"manifest"`
-	ManifestSha256 string             `json:"manifest_sha256"`
-	PluginId       string             `json:"plugin_id"`
+	CreatedAt time.Time          `json:"created_at"`
+	CreatedBy openapi_types.UUID `json:"created_by"`
+
+	// HasPluginManifest Whether the package is registered with its plugin manifest. Core keeps the bytes and never returns them.
+	HasPluginManifest bool            `json:"has_plugin_manifest"`
+	Manifest          json.RawMessage `json:"manifest"`
+	ManifestSha256    string          `json:"manifest_sha256"`
+	PluginId          string          `json:"plugin_id"`
 
 	// Revision The Plugin Manager revision this response reflects.
 	Revision *int64 `json:"revision,omitempty"`
@@ -4381,9 +4751,12 @@ type PluginPackagePush struct {
 	// Manifest The registration manifest of the package (identity, migration generation, capabilities, operations, UI contribution, service grants, authorization policies, entitlement declaration). Unknown fields are rejected. migration_generation is the plugin-owned schema generation the package runs on, 0 or absent while the plugin owns no schema. Each capability is declared once and in the plugin's own namespace, as an object with id (plugin.<plugin ID>.<name> with a one-segment name of lowercase letters, digits and inner hyphens, at most 255 characters in all), display_name, description, category, level (read, write or manage) and scopes (organization, project, environment); each operation is declared once and none in Core's host namespace (core., iam.); the UI route_prefix is a slash followed by lowercase segments without a trailing slash, its only spelling.
 	Manifest json.RawMessage `json:"manifest"`
 
-	// ManifestSha256 SHA-256 of the package manifest the plugin runtime verifies.
+	// ManifestSha256 SHA-256 of the plugin manifest (plugin-manifest.json) the plugin runtime verifies.
 	ManifestSha256 string `json:"manifest_sha256"`
-	Reason         string `json:"reason"`
+
+	// PluginManifest Optional and write-only. The exact bytes of that plugin manifest, base64-encoded: at most 256 KiB, so at most 349528 characters. The request body of a push is limited to 2 MiB. Core refuses them when their SHA-256 is not manifest_sha256 or they exceed 256 KiB; when schemaVersion is not 1 or pluginId and pluginVersion are not the id and version of manifest; when the entitlement mode, features or limits differ from those of manifest; and when entitlement.trust, the licence trust the package brings for its plugin, is given without mode required, is not a valid trust document of its stated trust_class, or has an issuer whose plugin_ids is not exactly [pluginId].
+	PluginManifest *[]byte `json:"plugin_manifest,omitempty"`
+	Reason         string  `json:"reason"`
 }
 
 // PluginPinOperationReceipt defines model for PluginPinOperationReceipt.
@@ -4823,6 +5196,9 @@ type Runner struct {
 	//
 	// Example: 2023-01-01T00:00:00Z
 	UpdatedAt time.Time `json:"updated_at"`
+
+	// Uuid The server-issued immutable identity of this runner registration. Recreating a deleted runner creates a new identity.
+	Uuid *openapi_types.UUID `json:"uuid,omitempty"`
 }
 
 // RunnerConfiguration The data needed to configure the runner.
@@ -4832,6 +5208,9 @@ type RunnerConfiguration struct {
 
 // RunnerConfigurationSummary A summary of the runner configuration.
 type RunnerConfigurationSummary struct {
+	// Capabilities Operator-declared execution and connectivity capabilities of the configured Runner image and site. Omission preserves existing capabilities on update; null clears them on update only. Bundled software does not imply network access.
+	Capabilities *[]string `json:"capabilities,omitempty"`
+
 	// MaxParallelJobs Configured concurrent job limit. Absent means legacy unlimited admission.
 	MaxParallelJobs *int `json:"max_parallel_jobs,omitempty"`
 
@@ -4865,6 +5244,35 @@ type RunnerCreateBody struct {
 	// StateStorageConfiguration Configuration for the Terraform Backend used by the runner.
 	StateStorageConfiguration StateStorageConfiguration `json:"state_storage_configuration"`
 }
+
+// RunnerExecutionCatalogue Operator-approved public inventory. The digest binds private local configuration and executable bytes; it cannot be reconstructed from this projection. This metadata does not enroll a site or enable native execution by itself.
+type RunnerExecutionCatalogue struct {
+	ContractVersion RunnerExecutionCatalogueContractVersion `json:"contract_version"`
+	RuntimeVersion  RunnerExecutionCatalogueRuntimeVersion  `json:"runtime_version"`
+	Tools           []RunnerExecutionTool                   `json:"tools"`
+	ToolsDigest     string                                  `json:"tools_digest"`
+}
+
+// RunnerExecutionCatalogueContractVersion defines model for RunnerExecutionCatalogue.ContractVersion.
+type RunnerExecutionCatalogueContractVersion string
+
+// RunnerExecutionCatalogueRuntimeVersion defines model for RunnerExecutionCatalogue.RuntimeVersion.
+type RunnerExecutionCatalogueRuntimeVersion string
+
+// RunnerExecutionTool Public metadata for one installed approved tool. Contains no executable, environment, credential or local path.
+type RunnerExecutionTool struct {
+	Id                   string                   `json:"id"`
+	Name                 string                   `json:"name"`
+	Phase                RunnerExecutionToolPhase `json:"phase"`
+	RequiredCapabilities []string                 `json:"required_capabilities"`
+	Retry                RunnerExecutionToolRetry `json:"retry"`
+}
+
+// RunnerExecutionToolPhase defines model for RunnerExecutionTool.Phase.
+type RunnerExecutionToolPhase string
+
+// RunnerExecutionToolRetry defines model for RunnerExecutionTool.Retry.
+type RunnerExecutionToolRetry string
 
 // RunnerPage A page of runners returned from the list api.
 type RunnerPage struct {
@@ -4972,6 +5380,9 @@ type RunnerSummary struct {
 	//
 	// Example: 2023-01-01T00:00:00Z
 	UpdatedAt time.Time `json:"updated_at"`
+
+	// Uuid The server-issued immutable identity of this runner registration. Recreating a deleted runner creates a new identity.
+	Uuid *openapi_types.UUID `json:"uuid,omitempty"`
 }
 
 // RunnerType The Runner type.
@@ -5014,11 +5425,17 @@ type ServerlessEcsRunnerConfiguration struct {
 	// Auth Configuration to obtain temporary AWS security credentials by assuming an IAM role.
 	Auth AwsTemporaryAuth `json:"auth"`
 
+	// Capabilities Operator-declared execution and connectivity capabilities of the configured Runner image and site. Omission preserves existing capabilities on update; null clears them on update only. Bundled software does not imply network access.
+	Capabilities *[]string `json:"capabilities,omitempty"`
+
 	// Job Job details for the AWS ECS Runner
 	Job ServerlessEcsRunnerJob `json:"job"`
 
 	// MaxParallelJobs Maximum concurrent jobs across all Environments using this Runner. Omission preserves unlimited legacy admission. Reducing the limit drains existing jobs before new admission.
 	MaxParallelJobs *int `json:"max_parallel_jobs,omitempty"`
+
+	// NativeExecution Operator-approved public inventory. The digest binds private local configuration and executable bytes; it cannot be reconstructed from this projection. This metadata does not enroll a site or enable native execution by itself.
+	NativeExecution *RunnerExecutionCatalogue `json:"native_execution,omitempty"`
 
 	// SupportedProtocols Protocols explicitly supported by the configured Runner image. Observation requires environment-observation/v1.
 	SupportedProtocols *[]string `json:"supported_protocols,omitempty"`
@@ -5032,11 +5449,17 @@ type ServerlessEcsRunnerConfigurationUpdateBody struct {
 	// Auth Configuration to obtain temporary AWS security credentials by assuming an IAM role.
 	Auth *AwsTemporaryAuth `json:"auth,omitempty"`
 
+	// Capabilities Operator-declared execution and connectivity capabilities of the configured Runner image and site. Omission preserves existing capabilities on update; null clears them on update only. Bundled software does not imply network access.
+	Capabilities *[]string `json:"capabilities,omitempty"`
+
 	// Job Job details for the AWS ECS Runner
 	Job *ServerlessEcsRunnerJob `json:"job,omitempty"`
 
 	// MaxParallelJobs Maximum concurrent jobs across all Environments using this Runner. Omission preserves the configured value. Explicit null clears the limit to unlimited. Reducing the limit drains existing jobs before new admission.
 	MaxParallelJobs *int `json:"max_parallel_jobs,omitempty"`
+
+	// NativeExecution Approved native execution inventory, limited to 64 KiB. Omission preserves it on update; explicit null clears it on update only. Dependent protocols and capabilities must remain consistent.
+	NativeExecution *RunnerExecutionCatalogue `json:"native_execution,omitempty"`
 
 	// SupportedProtocols Protocols explicitly supported by the configured Runner image. Omission preserves the configured value. Null clears the opt-in; an empty array declares no protocols. Observation requires environment-observation/v1.
 	SupportedProtocols *[]string `json:"supported_protocols,omitempty"`
@@ -5820,6 +6243,9 @@ type CreateEnvironmentTypeJSONRequestBody = EnvironmentTypeCreateBody
 // UpdateEnvironmentTypeJSONRequestBody defines body for UpdateEnvironmentType for application/json ContentType.
 type UpdateEnvironmentTypeJSONRequestBody = EnvironmentTypeUpdateBody
 
+// HandOverEnvironmentCustodyJSONRequestBody defines body for HandOverEnvironmentCustody for application/json ContentType.
+type HandOverEnvironmentCustodyJSONRequestBody = EnvironmentCustodyHandoffRequest
+
 // CreateModuleCatalogueEntryJSONRequestBody defines body for CreateModuleCatalogueEntry for application/json ContentType.
 type CreateModuleCatalogueEntryJSONRequestBody = ModuleCatalogueCreateBody
 
@@ -6130,6 +6556,40 @@ func (t *RunnerConfiguration) MergeK8sAgentRunnerConfiguration(v K8sAgentRunnerC
 	return err
 }
 
+// AsNativeAgentRunnerConfiguration returns the union data inside the RunnerConfiguration as a NativeAgentRunnerConfiguration
+func (t RunnerConfiguration) AsNativeAgentRunnerConfiguration() (NativeAgentRunnerConfiguration, error) {
+	var body NativeAgentRunnerConfiguration
+	err := json.Unmarshal(t.union, &body)
+	return body, err
+}
+
+// FromNativeAgentRunnerConfiguration overwrites any union data inside the RunnerConfiguration as the provided NativeAgentRunnerConfiguration
+func (t *RunnerConfiguration) FromNativeAgentRunnerConfiguration(v NativeAgentRunnerConfiguration) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	b, err = runtime.JSONMerge(b, []byte(`{"type":"native-agent"}`))
+	t.union = b
+	return err
+}
+
+// MergeNativeAgentRunnerConfiguration performs a merge with any union data inside the RunnerConfiguration, using the provided NativeAgentRunnerConfiguration
+func (t *RunnerConfiguration) MergeNativeAgentRunnerConfiguration(v NativeAgentRunnerConfiguration) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	b, err = runtime.JSONMerge(b, []byte(`{"type":"native-agent"}`))
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
 // AsServerlessEcsRunnerConfiguration returns the union data inside the RunnerConfiguration as a ServerlessEcsRunnerConfiguration
 func (t RunnerConfiguration) AsServerlessEcsRunnerConfiguration() (ServerlessEcsRunnerConfiguration, error) {
 	var body ServerlessEcsRunnerConfiguration
@@ -6186,6 +6646,8 @@ func (t RunnerConfiguration) ValueByDiscriminator() (interface{}, error) {
 		return t.AsK8sEksRunnerConfiguration()
 	case "kubernetes-gke":
 		return t.AsK8sGkeRunnerConfiguration()
+	case "native-agent":
+		return t.AsNativeAgentRunnerConfiguration()
 	case "serverless-ecs":
 		return t.AsServerlessEcsRunnerConfiguration()
 	default:
@@ -6339,6 +6801,40 @@ func (t *RunnerConfigurationUpdate) MergeK8sAgentRunnerConfigurationUpdateBody(v
 	return err
 }
 
+// AsNativeAgentRunnerConfigurationUpdateBody returns the union data inside the RunnerConfigurationUpdate as a NativeAgentRunnerConfigurationUpdateBody
+func (t RunnerConfigurationUpdate) AsNativeAgentRunnerConfigurationUpdateBody() (NativeAgentRunnerConfigurationUpdateBody, error) {
+	var body NativeAgentRunnerConfigurationUpdateBody
+	err := json.Unmarshal(t.union, &body)
+	return body, err
+}
+
+// FromNativeAgentRunnerConfigurationUpdateBody overwrites any union data inside the RunnerConfigurationUpdate as the provided NativeAgentRunnerConfigurationUpdateBody
+func (t *RunnerConfigurationUpdate) FromNativeAgentRunnerConfigurationUpdateBody(v NativeAgentRunnerConfigurationUpdateBody) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	b, err = runtime.JSONMerge(b, []byte(`{"type":"native-agent"}`))
+	t.union = b
+	return err
+}
+
+// MergeNativeAgentRunnerConfigurationUpdateBody performs a merge with any union data inside the RunnerConfigurationUpdate, using the provided NativeAgentRunnerConfigurationUpdateBody
+func (t *RunnerConfigurationUpdate) MergeNativeAgentRunnerConfigurationUpdateBody(v NativeAgentRunnerConfigurationUpdateBody) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	b, err = runtime.JSONMerge(b, []byte(`{"type":"native-agent"}`))
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
 // AsServerlessEcsRunnerConfigurationUpdateBody returns the union data inside the RunnerConfigurationUpdate as a ServerlessEcsRunnerConfigurationUpdateBody
 func (t RunnerConfigurationUpdate) AsServerlessEcsRunnerConfigurationUpdateBody() (ServerlessEcsRunnerConfigurationUpdateBody, error) {
 	var body ServerlessEcsRunnerConfigurationUpdateBody
@@ -6395,6 +6891,8 @@ func (t RunnerConfigurationUpdate) ValueByDiscriminator() (interface{}, error) {
 		return t.AsK8sEksRunnerConfigurationUpdateBody()
 	case "kubernetes-gke":
 		return t.AsK8sGkeRunnerConfigurationUpdateBody()
+	case "native-agent":
+		return t.AsNativeAgentRunnerConfigurationUpdateBody()
 	case "serverless-ecs":
 		return t.AsServerlessEcsRunnerConfigurationUpdateBody()
 	default:
@@ -6973,6 +7471,24 @@ type ClientInterface interface {
 	//
 	// Corresponds with PATCH /orgs/{orgId}/env-types/{envTypeId} (the `UpdateEnvironmentType` operationId).
 	UpdateEnvironmentType(ctx context.Context, orgId OrgIdPathParam, envTypeId EnvTypeIdPathParam, body UpdateEnvironmentTypeJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// HandOverEnvironmentCustodyWithBody Hand an Environment over to one Native Runner on its unchanged state configuration.
+	//
+	// Restricted to the Data Plane's admission identity, like Deployment admissions; another identity is refused with 403 deployment_admission_service_forbidden. A new hand-over rechecks that actor_id holds runner_write on the organization (403 plugin_actor_forbidden, 503 authorization_unavailable when IAM cannot answer). Repeating the identical request returns the stored record with 200 and replayed true without that recheck, so the Data Plane can learn the outcome of a hand-over it could not confirm. Under the Environment admission lock Core requires, in this order: an active Environment that is not yet Native-first, no unresolved Deployment admission or plugin dispatch, from_runner_uuid as the Environment's current Runner, Runner rules that select exactly the Runner of native_target, a native_target that passes the check the next Native admission runs, and the current Runner's state configuration digest equal to the target's. The first failed precondition refuses with 409 and one of the error codes already_handed_over_differently, environment_not_active, environment_already_native_first, environment_busy, plugin_operation_open, current_runner_differs, rules_do_not_select_target, target_not_qualified or state_configuration_differs. Otherwise Core advances the Environment admission epoch, records the hand-over, assigns the target Runner, makes the Environment Native-first and emits environment.updated, all in one transaction. The Native admission checks then start at this record. An Environment has at most one hand-over and none back. With dry_run every check runs and nothing is written.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with PUT /orgs/{orgId}/environment-custody-handoffs/{handoffId} (the `HandOverEnvironmentCustody` operationId).
+	HandOverEnvironmentCustodyWithBody(ctx context.Context, orgId OrgIdPathParam, handoffId openapi_types.UUID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// HandOverEnvironmentCustody Hand an Environment over to one Native Runner on its unchanged state configuration.
+	//
+	// Restricted to the Data Plane's admission identity, like Deployment admissions; another identity is refused with 403 deployment_admission_service_forbidden. A new hand-over rechecks that actor_id holds runner_write on the organization (403 plugin_actor_forbidden, 503 authorization_unavailable when IAM cannot answer). Repeating the identical request returns the stored record with 200 and replayed true without that recheck, so the Data Plane can learn the outcome of a hand-over it could not confirm. Under the Environment admission lock Core requires, in this order: an active Environment that is not yet Native-first, no unresolved Deployment admission or plugin dispatch, from_runner_uuid as the Environment's current Runner, Runner rules that select exactly the Runner of native_target, a native_target that passes the check the next Native admission runs, and the current Runner's state configuration digest equal to the target's. The first failed precondition refuses with 409 and one of the error codes already_handed_over_differently, environment_not_active, environment_already_native_first, environment_busy, plugin_operation_open, current_runner_differs, rules_do_not_select_target, target_not_qualified or state_configuration_differs. Otherwise Core advances the Environment admission epoch, records the hand-over, assigns the target Runner, makes the Environment Native-first and emits environment.updated, all in one transaction. The Native admission checks then start at this record. An Environment has at most one hand-over and none back. With dry_run every check runs and nothing is written.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with PUT /orgs/{orgId}/environment-custody-handoffs/{handoffId} (the `HandOverEnvironmentCustody` operationId).
+	HandOverEnvironmentCustody(ctx context.Context, orgId OrgIdPathParam, handoffId openapi_types.UUID, body HandOverEnvironmentCustodyJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ListEnvironmentsInOrg List environments in an organization
 	//
@@ -8119,7 +8635,7 @@ type ClientInterface interface {
 
 	// PushPluginPackageWithBody Register an immutable plugin package.
 	//
-	// Requires plugin_manager_write. Core validates the registration manifest; the digest names the package manifest that the plugin runtime verifies. Pushing the same digest with the same manifest again changes nothing. Every write is idempotent by key, requires the expected Plugin Manager revision and a reason, and writes one audit event in the same transaction.
+	// Requires plugin_manager_write. Core validates the registration manifest; the digest names the plugin manifest (plugin-manifest.json) that the plugin runtime verifies. With plugin_manifest, Core also checks those exact bytes against the digest and the registration manifest and refuses them with 400 plugin_package_manifest_invalid; a registration manifest Core refuses gives 400 plugin_manifest_invalid. Once a package of the plugin is registered with its plugin manifest, a new package without one is refused with 409 plugin_package_manifest_required. Pushing the same digest with the same manifest again changes nothing, except that it attaches a plugin_manifest to a package registered without one. The response shows has_plugin_manifest and never the bytes. Every write is idempotent by key, requires the expected Plugin Manager revision and a reason, and writes one audit event in the same transaction.
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -8128,7 +8644,7 @@ type ClientInterface interface {
 
 	// PushPluginPackage Register an immutable plugin package.
 	//
-	// Requires plugin_manager_write. Core validates the registration manifest; the digest names the package manifest that the plugin runtime verifies. Pushing the same digest with the same manifest again changes nothing. Every write is idempotent by key, requires the expected Plugin Manager revision and a reason, and writes one audit event in the same transaction.
+	// Requires plugin_manager_write. Core validates the registration manifest; the digest names the plugin manifest (plugin-manifest.json) that the plugin runtime verifies. With plugin_manifest, Core also checks those exact bytes against the digest and the registration manifest and refuses them with 400 plugin_package_manifest_invalid; a registration manifest Core refuses gives 400 plugin_manifest_invalid. Once a package of the plugin is registered with its plugin manifest, a new package without one is refused with 409 plugin_package_manifest_required. Pushing the same digest with the same manifest again changes nothing, except that it attaches a plugin_manifest to a package registered without one. The response shows has_plugin_manifest and never the bytes. Every write is idempotent by key, requires the expected Plugin Manager revision and a reason, and writes one audit event in the same transaction.
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -8941,6 +9457,44 @@ func (c *Client) UpdateEnvironmentTypeWithBody(ctx context.Context, orgId OrgIdP
 // Corresponds with PATCH /orgs/{orgId}/env-types/{envTypeId} (the `UpdateEnvironmentType` operationId).
 func (c *Client) UpdateEnvironmentType(ctx context.Context, orgId OrgIdPathParam, envTypeId EnvTypeIdPathParam, body UpdateEnvironmentTypeJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewUpdateEnvironmentTypeRequest(c.Server, orgId, envTypeId, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// HandOverEnvironmentCustodyWithBody Hand an Environment over to one Native Runner on its unchanged state configuration.
+//
+// Restricted to the Data Plane's admission identity, like Deployment admissions; another identity is refused with 403 deployment_admission_service_forbidden. A new hand-over rechecks that actor_id holds runner_write on the organization (403 plugin_actor_forbidden, 503 authorization_unavailable when IAM cannot answer). Repeating the identical request returns the stored record with 200 and replayed true without that recheck, so the Data Plane can learn the outcome of a hand-over it could not confirm. Under the Environment admission lock Core requires, in this order: an active Environment that is not yet Native-first, no unresolved Deployment admission or plugin dispatch, from_runner_uuid as the Environment's current Runner, Runner rules that select exactly the Runner of native_target, a native_target that passes the check the next Native admission runs, and the current Runner's state configuration digest equal to the target's. The first failed precondition refuses with 409 and one of the error codes already_handed_over_differently, environment_not_active, environment_already_native_first, environment_busy, plugin_operation_open, current_runner_differs, rules_do_not_select_target, target_not_qualified or state_configuration_differs. Otherwise Core advances the Environment admission epoch, records the hand-over, assigns the target Runner, makes the Environment Native-first and emits environment.updated, all in one transaction. The Native admission checks then start at this record. An Environment has at most one hand-over and none back. With dry_run every check runs and nothing is written.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with PUT /orgs/{orgId}/environment-custody-handoffs/{handoffId} (the `HandOverEnvironmentCustody` operationId).
+func (c *Client) HandOverEnvironmentCustodyWithBody(ctx context.Context, orgId OrgIdPathParam, handoffId openapi_types.UUID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewHandOverEnvironmentCustodyRequestWithBody(c.Server, orgId, handoffId, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// HandOverEnvironmentCustody Hand an Environment over to one Native Runner on its unchanged state configuration.
+//
+// Restricted to the Data Plane's admission identity, like Deployment admissions; another identity is refused with 403 deployment_admission_service_forbidden. A new hand-over rechecks that actor_id holds runner_write on the organization (403 plugin_actor_forbidden, 503 authorization_unavailable when IAM cannot answer). Repeating the identical request returns the stored record with 200 and replayed true without that recheck, so the Data Plane can learn the outcome of a hand-over it could not confirm. Under the Environment admission lock Core requires, in this order: an active Environment that is not yet Native-first, no unresolved Deployment admission or plugin dispatch, from_runner_uuid as the Environment's current Runner, Runner rules that select exactly the Runner of native_target, a native_target that passes the check the next Native admission runs, and the current Runner's state configuration digest equal to the target's. The first failed precondition refuses with 409 and one of the error codes already_handed_over_differently, environment_not_active, environment_already_native_first, environment_busy, plugin_operation_open, current_runner_differs, rules_do_not_select_target, target_not_qualified or state_configuration_differs. Otherwise Core advances the Environment admission epoch, records the hand-over, assigns the target Runner, makes the Environment Native-first and emits environment.updated, all in one transaction. The Native admission checks then start at this record. An Environment has at most one hand-over and none back. With dry_run every check runs and nothing is written.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with PUT /orgs/{orgId}/environment-custody-handoffs/{handoffId} (the `HandOverEnvironmentCustody` operationId).
+func (c *Client) HandOverEnvironmentCustody(ctx context.Context, orgId OrgIdPathParam, handoffId openapi_types.UUID, body HandOverEnvironmentCustodyJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewHandOverEnvironmentCustodyRequest(c.Server, orgId, handoffId, body)
 	if err != nil {
 		return nil, err
 	}
@@ -11806,7 +12360,7 @@ func (c *Client) ListPluginPackages(ctx context.Context, reqEditors ...RequestEd
 
 // PushPluginPackageWithBody Register an immutable plugin package.
 //
-// Requires plugin_manager_write. Core validates the registration manifest; the digest names the package manifest that the plugin runtime verifies. Pushing the same digest with the same manifest again changes nothing. Every write is idempotent by key, requires the expected Plugin Manager revision and a reason, and writes one audit event in the same transaction.
+// Requires plugin_manager_write. Core validates the registration manifest; the digest names the plugin manifest (plugin-manifest.json) that the plugin runtime verifies. With plugin_manifest, Core also checks those exact bytes against the digest and the registration manifest and refuses them with 400 plugin_package_manifest_invalid; a registration manifest Core refuses gives 400 plugin_manifest_invalid. Once a package of the plugin is registered with its plugin manifest, a new package without one is refused with 409 plugin_package_manifest_required. Pushing the same digest with the same manifest again changes nothing, except that it attaches a plugin_manifest to a package registered without one. The response shows has_plugin_manifest and never the bytes. Every write is idempotent by key, requires the expected Plugin Manager revision and a reason, and writes one audit event in the same transaction.
 //
 // Takes any type of body and a specified content type.
 //
@@ -11825,7 +12379,7 @@ func (c *Client) PushPluginPackageWithBody(ctx context.Context, params *PushPlug
 
 // PushPluginPackage Register an immutable plugin package.
 //
-// Requires plugin_manager_write. Core validates the registration manifest; the digest names the package manifest that the plugin runtime verifies. Pushing the same digest with the same manifest again changes nothing. Every write is idempotent by key, requires the expected Plugin Manager revision and a reason, and writes one audit event in the same transaction.
+// Requires plugin_manager_write. Core validates the registration manifest; the digest names the plugin manifest (plugin-manifest.json) that the plugin runtime verifies. With plugin_manifest, Core also checks those exact bytes against the digest and the registration manifest and refuses them with 400 plugin_package_manifest_invalid; a registration manifest Core refuses gives 400 plugin_manifest_invalid. Once a package of the plugin is registered with its plugin manifest, a new package without one is refused with 409 plugin_package_manifest_required. Pushing the same digest with the same manifest again changes nothing, except that it attaches a plugin_manifest to a package registered without one. The response shows has_plugin_manifest and never the bytes. Every write is idempotent by key, requires the expected Plugin Manager revision and a reason, and writes one audit event in the same transaction.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -13787,6 +14341,60 @@ func NewUpdateEnvironmentTypeRequestWithBody(server string, orgId OrgIdPathParam
 	}
 
 	req, err := http.NewRequest(http.MethodPatch, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewHandOverEnvironmentCustodyRequest calls the generic HandOverEnvironmentCustody builder with application/json body
+func NewHandOverEnvironmentCustodyRequest(server string, orgId OrgIdPathParam, handoffId openapi_types.UUID, body HandOverEnvironmentCustodyJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewHandOverEnvironmentCustodyRequestWithBody(server, orgId, handoffId, "application/json", bodyReader)
+}
+
+// NewHandOverEnvironmentCustodyRequestWithBody constructs an http.Request for the HandOverEnvironmentCustody method, with any body, and a specified content type
+func NewHandOverEnvironmentCustodyRequestWithBody(server string, orgId OrgIdPathParam, handoffId openapi_types.UUID, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "orgId", orgId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "handoffId", handoffId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: "uuid"})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/orgs/%s/environment-custody-handoffs/%s", pathParam0, pathParam1)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPut, queryURL.String(), body)
 	if err != nil {
 		return nil, err
 	}
@@ -21101,6 +21709,24 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with PATCH /orgs/{orgId}/env-types/{envTypeId} (the `UpdateEnvironmentType` operationId).
 	UpdateEnvironmentTypeWithResponse(ctx context.Context, orgId OrgIdPathParam, envTypeId EnvTypeIdPathParam, body UpdateEnvironmentTypeJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateEnvironmentTypeResponse, error)
 
+	// HandOverEnvironmentCustodyWithBodyWithResponse Hand an Environment over to one Native Runner on its unchanged state configuration.
+	//
+	// Restricted to the Data Plane's admission identity, like Deployment admissions; another identity is refused with 403 deployment_admission_service_forbidden. A new hand-over rechecks that actor_id holds runner_write on the organization (403 plugin_actor_forbidden, 503 authorization_unavailable when IAM cannot answer). Repeating the identical request returns the stored record with 200 and replayed true without that recheck, so the Data Plane can learn the outcome of a hand-over it could not confirm. Under the Environment admission lock Core requires, in this order: an active Environment that is not yet Native-first, no unresolved Deployment admission or plugin dispatch, from_runner_uuid as the Environment's current Runner, Runner rules that select exactly the Runner of native_target, a native_target that passes the check the next Native admission runs, and the current Runner's state configuration digest equal to the target's. The first failed precondition refuses with 409 and one of the error codes already_handed_over_differently, environment_not_active, environment_already_native_first, environment_busy, plugin_operation_open, current_runner_differs, rules_do_not_select_target, target_not_qualified or state_configuration_differs. Otherwise Core advances the Environment admission epoch, records the hand-over, assigns the target Runner, makes the Environment Native-first and emits environment.updated, all in one transaction. The Native admission checks then start at this record. An Environment has at most one hand-over and none back. With dry_run every check runs and nothing is written.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /orgs/{orgId}/environment-custody-handoffs/{handoffId} (the `HandOverEnvironmentCustody` operationId).
+	HandOverEnvironmentCustodyWithBodyWithResponse(ctx context.Context, orgId OrgIdPathParam, handoffId openapi_types.UUID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*HandOverEnvironmentCustodyResponse, error)
+
+	// HandOverEnvironmentCustodyWithResponse Hand an Environment over to one Native Runner on its unchanged state configuration.
+	//
+	// Restricted to the Data Plane's admission identity, like Deployment admissions; another identity is refused with 403 deployment_admission_service_forbidden. A new hand-over rechecks that actor_id holds runner_write on the organization (403 plugin_actor_forbidden, 503 authorization_unavailable when IAM cannot answer). Repeating the identical request returns the stored record with 200 and replayed true without that recheck, so the Data Plane can learn the outcome of a hand-over it could not confirm. Under the Environment admission lock Core requires, in this order: an active Environment that is not yet Native-first, no unresolved Deployment admission or plugin dispatch, from_runner_uuid as the Environment's current Runner, Runner rules that select exactly the Runner of native_target, a native_target that passes the check the next Native admission runs, and the current Runner's state configuration digest equal to the target's. The first failed precondition refuses with 409 and one of the error codes already_handed_over_differently, environment_not_active, environment_already_native_first, environment_busy, plugin_operation_open, current_runner_differs, rules_do_not_select_target, target_not_qualified or state_configuration_differs. Otherwise Core advances the Environment admission epoch, records the hand-over, assigns the target Runner, makes the Environment Native-first and emits environment.updated, all in one transaction. The Native admission checks then start at this record. An Environment has at most one hand-over and none back. With dry_run every check runs and nothing is written.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /orgs/{orgId}/environment-custody-handoffs/{handoffId} (the `HandOverEnvironmentCustody` operationId).
+	HandOverEnvironmentCustodyWithResponse(ctx context.Context, orgId OrgIdPathParam, handoffId openapi_types.UUID, body HandOverEnvironmentCustodyJSONRequestBody, reqEditors ...RequestEditorFn) (*HandOverEnvironmentCustodyResponse, error)
+
 	// ListEnvironmentsInOrgWithResponse List environments in an organization
 	//
 	// Returns a wrapper object for the known response body format(s).
@@ -22378,7 +23004,7 @@ type ClientWithResponsesInterface interface {
 
 	// PushPluginPackageWithBodyWithResponse Register an immutable plugin package.
 	//
-	// Requires plugin_manager_write. Core validates the registration manifest; the digest names the package manifest that the plugin runtime verifies. Pushing the same digest with the same manifest again changes nothing. Every write is idempotent by key, requires the expected Plugin Manager revision and a reason, and writes one audit event in the same transaction.
+	// Requires plugin_manager_write. Core validates the registration manifest; the digest names the plugin manifest (plugin-manifest.json) that the plugin runtime verifies. With plugin_manifest, Core also checks those exact bytes against the digest and the registration manifest and refuses them with 400 plugin_package_manifest_invalid; a registration manifest Core refuses gives 400 plugin_manifest_invalid. Once a package of the plugin is registered with its plugin manifest, a new package without one is refused with 409 plugin_package_manifest_required. Pushing the same digest with the same manifest again changes nothing, except that it attaches a plugin_manifest to a package registered without one. The response shows has_plugin_manifest and never the bytes. Every write is idempotent by key, requires the expected Plugin Manager revision and a reason, and writes one audit event in the same transaction.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -22387,7 +23013,7 @@ type ClientWithResponsesInterface interface {
 
 	// PushPluginPackageWithResponse Register an immutable plugin package.
 	//
-	// Requires plugin_manager_write. Core validates the registration manifest; the digest names the package manifest that the plugin runtime verifies. Pushing the same digest with the same manifest again changes nothing. Every write is idempotent by key, requires the expected Plugin Manager revision and a reason, and writes one audit event in the same transaction.
+	// Requires plugin_manager_write. Core validates the registration manifest; the digest names the plugin manifest (plugin-manifest.json) that the plugin runtime verifies. With plugin_manifest, Core also checks those exact bytes against the digest and the registration manifest and refuses them with 400 plugin_package_manifest_invalid; a registration manifest Core refuses gives 400 plugin_manifest_invalid. Once a package of the plugin is registered with its plugin manifest, a new package without one is refused with 409 plugin_package_manifest_required. Pushing the same digest with the same manifest again changes nothing, except that it attaches a plugin_manifest to a package registered without one. The response shows has_plugin_manifest and never the bytes. Every write is idempotent by key, requires the expected Plugin Manager revision and a reason, and writes one audit event in the same transaction.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -24246,6 +24872,89 @@ func (r UpdateEnvironmentTypeResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r UpdateEnvironmentTypeResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type HandOverEnvironmentCustodyResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *EnvironmentCustodyHandoff
+	// JSON201 the response for an HTTP 201 `application/json` response
+	JSON201 *EnvironmentCustodyHandoff
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *N400BadRequest
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *N403Forbidden
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *N404NotFound
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *N409Conflict
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *N503ServiceUnavailable
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r HandOverEnvironmentCustodyResponse) GetJSON200() *EnvironmentCustodyHandoff {
+	return r.JSON200
+}
+
+// GetJSON201 returns the response for an HTTP 201 `application/json` response
+func (r HandOverEnvironmentCustodyResponse) GetJSON201() *EnvironmentCustodyHandoff {
+	return r.JSON201
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r HandOverEnvironmentCustodyResponse) GetJSON400() *N400BadRequest {
+	return r.JSON400
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r HandOverEnvironmentCustodyResponse) GetJSON403() *N403Forbidden {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r HandOverEnvironmentCustodyResponse) GetJSON404() *N404NotFound {
+	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r HandOverEnvironmentCustodyResponse) GetJSON409() *N409Conflict {
+	return r.JSON409
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r HandOverEnvironmentCustodyResponse) GetJSON503() *N503ServiceUnavailable {
+	return r.JSON503
+}
+
+// GetBody returns the raw response body bytes
+func (r HandOverEnvironmentCustodyResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r HandOverEnvironmentCustodyResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r HandOverEnvironmentCustodyResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r HandOverEnvironmentCustodyResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -31862,6 +32571,36 @@ func (c *ClientWithResponses) UpdateEnvironmentTypeWithResponse(ctx context.Cont
 	return ParseUpdateEnvironmentTypeResponse(rsp)
 }
 
+// HandOverEnvironmentCustodyWithBodyWithResponse Hand an Environment over to one Native Runner on its unchanged state configuration.
+//
+// Restricted to the Data Plane's admission identity, like Deployment admissions; another identity is refused with 403 deployment_admission_service_forbidden. A new hand-over rechecks that actor_id holds runner_write on the organization (403 plugin_actor_forbidden, 503 authorization_unavailable when IAM cannot answer). Repeating the identical request returns the stored record with 200 and replayed true without that recheck, so the Data Plane can learn the outcome of a hand-over it could not confirm. Under the Environment admission lock Core requires, in this order: an active Environment that is not yet Native-first, no unresolved Deployment admission or plugin dispatch, from_runner_uuid as the Environment's current Runner, Runner rules that select exactly the Runner of native_target, a native_target that passes the check the next Native admission runs, and the current Runner's state configuration digest equal to the target's. The first failed precondition refuses with 409 and one of the error codes already_handed_over_differently, environment_not_active, environment_already_native_first, environment_busy, plugin_operation_open, current_runner_differs, rules_do_not_select_target, target_not_qualified or state_configuration_differs. Otherwise Core advances the Environment admission epoch, records the hand-over, assigns the target Runner, makes the Environment Native-first and emits environment.updated, all in one transaction. The Native admission checks then start at this record. An Environment has at most one hand-over and none back. With dry_run every check runs and nothing is written.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /orgs/{orgId}/environment-custody-handoffs/{handoffId} (the `HandOverEnvironmentCustody` operationId).
+func (c *ClientWithResponses) HandOverEnvironmentCustodyWithBodyWithResponse(ctx context.Context, orgId OrgIdPathParam, handoffId openapi_types.UUID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*HandOverEnvironmentCustodyResponse, error) {
+	rsp, err := c.HandOverEnvironmentCustodyWithBody(ctx, orgId, handoffId, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseHandOverEnvironmentCustodyResponse(rsp)
+}
+
+// HandOverEnvironmentCustodyWithResponse Hand an Environment over to one Native Runner on its unchanged state configuration.
+//
+// Restricted to the Data Plane's admission identity, like Deployment admissions; another identity is refused with 403 deployment_admission_service_forbidden. A new hand-over rechecks that actor_id holds runner_write on the organization (403 plugin_actor_forbidden, 503 authorization_unavailable when IAM cannot answer). Repeating the identical request returns the stored record with 200 and replayed true without that recheck, so the Data Plane can learn the outcome of a hand-over it could not confirm. Under the Environment admission lock Core requires, in this order: an active Environment that is not yet Native-first, no unresolved Deployment admission or plugin dispatch, from_runner_uuid as the Environment's current Runner, Runner rules that select exactly the Runner of native_target, a native_target that passes the check the next Native admission runs, and the current Runner's state configuration digest equal to the target's. The first failed precondition refuses with 409 and one of the error codes already_handed_over_differently, environment_not_active, environment_already_native_first, environment_busy, plugin_operation_open, current_runner_differs, rules_do_not_select_target, target_not_qualified or state_configuration_differs. Otherwise Core advances the Environment admission epoch, records the hand-over, assigns the target Runner, makes the Environment Native-first and emits environment.updated, all in one transaction. The Native admission checks then start at this record. An Environment has at most one hand-over and none back. With dry_run every check runs and nothing is written.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /orgs/{orgId}/environment-custody-handoffs/{handoffId} (the `HandOverEnvironmentCustody` operationId).
+func (c *ClientWithResponses) HandOverEnvironmentCustodyWithResponse(ctx context.Context, orgId OrgIdPathParam, handoffId openapi_types.UUID, body HandOverEnvironmentCustodyJSONRequestBody, reqEditors ...RequestEditorFn) (*HandOverEnvironmentCustodyResponse, error) {
+	rsp, err := c.HandOverEnvironmentCustody(ctx, orgId, handoffId, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseHandOverEnvironmentCustodyResponse(rsp)
+}
+
 // ListEnvironmentsInOrgWithResponse List environments in an organization
 //
 // Returns a wrapper object for the known response body format(s).
@@ -34165,7 +34904,7 @@ func (c *ClientWithResponses) ListPluginPackagesWithResponse(ctx context.Context
 
 // PushPluginPackageWithBodyWithResponse Register an immutable plugin package.
 //
-// Requires plugin_manager_write. Core validates the registration manifest; the digest names the package manifest that the plugin runtime verifies. Pushing the same digest with the same manifest again changes nothing. Every write is idempotent by key, requires the expected Plugin Manager revision and a reason, and writes one audit event in the same transaction.
+// Requires plugin_manager_write. Core validates the registration manifest; the digest names the plugin manifest (plugin-manifest.json) that the plugin runtime verifies. With plugin_manifest, Core also checks those exact bytes against the digest and the registration manifest and refuses them with 400 plugin_package_manifest_invalid; a registration manifest Core refuses gives 400 plugin_manifest_invalid. Once a package of the plugin is registered with its plugin manifest, a new package without one is refused with 409 plugin_package_manifest_required. Pushing the same digest with the same manifest again changes nothing, except that it attaches a plugin_manifest to a package registered without one. The response shows has_plugin_manifest and never the bytes. Every write is idempotent by key, requires the expected Plugin Manager revision and a reason, and writes one audit event in the same transaction.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -34180,7 +34919,7 @@ func (c *ClientWithResponses) PushPluginPackageWithBodyWithResponse(ctx context.
 
 // PushPluginPackageWithResponse Register an immutable plugin package.
 //
-// Requires plugin_manager_write. Core validates the registration manifest; the digest names the package manifest that the plugin runtime verifies. Pushing the same digest with the same manifest again changes nothing. Every write is idempotent by key, requires the expected Plugin Manager revision and a reason, and writes one audit event in the same transaction.
+// Requires plugin_manager_write. Core validates the registration manifest; the digest names the plugin manifest (plugin-manifest.json) that the plugin runtime verifies. With plugin_manifest, Core also checks those exact bytes against the digest and the registration manifest and refuses them with 400 plugin_package_manifest_invalid; a registration manifest Core refuses gives 400 plugin_manifest_invalid. Once a package of the plugin is registered with its plugin manifest, a new package without one is refused with 409 plugin_package_manifest_required. Pushing the same digest with the same manifest again changes nothing, except that it attaches a plugin_manifest to a package registered without one. The response shows has_plugin_manifest and never the bytes. Every write is idempotent by key, requires the expected Plugin Manager revision and a reason, and writes one audit event in the same transaction.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -35567,6 +36306,74 @@ func ParseUpdateEnvironmentTypeResponse(rsp *http.Response) (*UpdateEnvironmentT
 			return nil, err
 		}
 		response.JSON404 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseHandOverEnvironmentCustodyResponse parses an HTTP response from a HandOverEnvironmentCustodyWithResponse call
+func ParseHandOverEnvironmentCustodyResponse(rsp *http.Response) (*HandOverEnvironmentCustodyResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &HandOverEnvironmentCustodyResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest EnvironmentCustodyHandoff
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 201:
+		var dest EnvironmentCustodyHandoff
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON201 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest N400BadRequest
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest N403Forbidden
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest N404NotFound
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest N409Conflict
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest N503ServiceUnavailable
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
 
 	}
 

@@ -1,7 +1,10 @@
 package command
 
 import (
+	"cmp"
 	"context"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -96,6 +99,9 @@ type pluginManagerServer struct {
 	iam *iamServer
 	// hostDisabled answers every request with 404 plugin_host_disabled.
 	hostDisabled bool
+	// refuse answers a write, named like "POST /plugin-packages", with this
+	// error code instead of applying it.
+	refuse map[string]string
 
 	requests []pmRequest
 	replays  int
@@ -222,6 +228,10 @@ func (f *pluginManagerServer) serveHTTP(w http.ResponseWriter, r *http.Request) 
 		pmWriteJSON(f.t, w, http.StatusConflict, pmError(pluginRevisionConflict, fmt.Sprintf("The Plugin Manager is at revision %d, not at the expected revision %d. Read the current state and retry.", f.revision, int64(expected))))
 		return
 	}
+	if code, refused := f.refuse[request.String()]; refused {
+		pmWriteJSON(f.t, w, http.StatusConflict, pmError(code, "The fake was told to refuse this request."))
+		return
+	}
 	status, answer, changed := f.mutate(r, raw)
 	if status/100 != 2 {
 		pmWriteJSON(f.t, w, status, answer)
@@ -293,12 +303,19 @@ func (f *pluginManagerServer) mutate(r *http.Request, raw []byte) (int, any, boo
 		f.decode(raw, &body)
 		for i := range f.packages {
 			if f.packages[i].ManifestSha256 == body.ManifestSha256 {
-				return http.StatusCreated, &f.packages[i], false
+				// Pushing the package again with its plugin manifest adds it.
+				added := body.PluginManifest != nil && !f.packages[i].HasPluginManifest
+				if added {
+					f.packages[i].HasPluginManifest = true
+				}
+				return http.StatusCreated, &f.packages[i], added
 			}
 		}
-		var manifest struct{ PluginId, Version string }
+		// A real registration manifest names the plugin "id".
+		var manifest struct{ Id, PluginId, Version string }
 		f.decode(body.Manifest, &manifest)
-		f.packages = append(f.packages, cp.PluginPackage{ManifestSha256: body.ManifestSha256, PluginId: manifest.PluginId, Version: manifest.Version, Manifest: body.Manifest})
+		f.packages = append(f.packages, cp.PluginPackage{ManifestSha256: body.ManifestSha256, PluginId: cmp.Or(manifest.Id, manifest.PluginId), Version: manifest.Version, Manifest: body.Manifest,
+			HasPluginManifest: body.PluginManifest != nil})
 		return http.StatusCreated, &f.packages[len(f.packages)-1], true
 	}
 	if parts[0] == "plugin-entitlement-bundles" {
@@ -470,7 +487,7 @@ func pmRegister(t *testing.T, ctx context.Context, digest, version string) {
 	manifest := writeTestFile(t, "registration.yaml", "pluginId: "+pmTestPlugin+"\nversion: "+version+"\n")
 	_, stderr, err := pmRun(ctx, pmTestCmd, "register-package", manifest, "--manifest-sha256", digest, reasonArg, "register "+version)
 	require.NoError(t, err)
-	require.Contains(t, stderr, "Package "+pmTestPlugin+" "+version+" ("+digest+") registered, revision ")
+	require.Contains(t, stderr, "Package "+pmTestPlugin+" "+version+" ("+digest+") registered without a plugin manifest, revision ")
 }
 
 // pmInstalled registers the package and leaves its installation in state
@@ -549,7 +566,7 @@ func TestPluginManagerInstallResumesFromTheRecordedState(t *testing.T) {
 
 	fixture.activationRefusal = ""
 	_, _, err = pmRun(ctx, pmInstallArgs()...)
-	require.ErrorContains(t, err, "(plugin_installation_exists): The plugin already has an installation. Resume, upgrade or reinstall that installation, or purge it first. Continue the existing installation with the same command and --resume")
+	require.ErrorContains(t, err, "(plugin_installation_exists): The plugin already has an installation. Resume, upgrade or reinstall that installation, or purge it first. Continue the existing installation: run 'install' again with --resume, or 'apply' again with the same plan")
 	require.Equal(t, revision, fixture.revision)
 
 	fixture.clearRequests()
@@ -787,6 +804,66 @@ func TestPluginManagerRevisionAndIdempotency(t *testing.T) {
 	require.Equal(t, 1, fixture.replays)
 }
 
+// pmPluginManifest is a plugin manifest as its publisher wrote it: indented,
+// keys in the publisher's order, an escaped character and a final newline.
+// Any re-encoding changes its bytes and so its SHA-256.
+const pmPluginManifest = "{\n  \"schemaVersion\": 1,\n  \"pluginId\": \"" + pmTestPlugin + "\",\n  \"pluginVersion\": \"1.0.0\",\n  \"summary\": \"Rollouts in \\u00e9tapes\"\n}\n"
+
+func TestPluginManagerRegistersThePluginManifestByteForByte(t *testing.T) {
+	fixture, ctx := newPluginManagerServer(t)
+	registration := writeTestFile(t, "registration.yaml", "pluginId: "+pmTestPlugin+"\nversion: 1.0.0\n")
+	pluginManifest := writeTestFile(t, "plugin-manifest.json", pmPluginManifest)
+
+	stdout, stderr, err := pmRun(ctx, pmTestCmd, "register-package", registration, "--"+pluginManagerPluginManifestFlag, pluginManifest, reasonArg, "register 1.0.0", outFlag, jsonOutput)
+	require.NoError(t, err)
+	sent, err := base64.StdEncoding.DecodeString(fixture.writes()[0].body["plugin_manifest"].(string))
+	require.NoError(t, err)
+	//nolint:testifylint // encoded-compare: the bytes are the point, JSONEq would accept a re-encoding
+	require.Equal(t, pmPluginManifest, string(sent), "the file's bytes, not a re-encoding of them")
+	digest := fmt.Sprintf("%x", sha256.Sum256([]byte(pmPluginManifest)))
+	require.Contains(t, stderr, "Package "+pmTestPlugin+" 1.0.0 ("+digest+") registered with its plugin manifest, revision 1.\n")
+	var registered cp.PluginPackage
+	require.NoError(t, json.Unmarshal([]byte(stdout), &registered))
+	require.True(t, registered.HasPluginManifest)
+}
+
+func TestPluginManagerTakesThePackageDigestFromThePluginManifest(t *testing.T) {
+	fixture, ctx := newPluginManagerServer(t)
+	registration := writeTestFile(t, "registration.yaml", "pluginId: "+pmTestPlugin+"\nversion: 1.0.0\n")
+	pluginManifest := writeTestFile(t, "plugin-manifest.json", pmPluginManifest)
+	digest := fmt.Sprintf("%x", sha256.Sum256([]byte(pmPluginManifest)))
+	register := func(flags ...string) error {
+		_, _, err := pmRun(ctx, append([]string{pmTestCmd, "register-package", registration, reasonArg, "register 1.0.0"}, flags...)...)
+		return err
+	}
+
+	require.EqualError(t, register("--"+pluginManagerPluginManifestFlag, pluginManifest, "--"+pluginManagerManifestSHA256Flag, pmTestPackage),
+		"the plugin manifest "+pluginManifest+" has SHA-256 "+digest+", not --manifest-sha256 "+pmTestPackage+": pass the plugin manifest of this package, or leave --manifest-sha256 out")
+	require.ErrorContains(t, register(), "at least one of the flags in the group [manifest-sha256 plugin-manifest] is required")
+	require.Empty(t, fixture.requestLines(), "a refused command asks Core nothing")
+
+	require.NoError(t, register("--"+pluginManagerPluginManifestFlag, pluginManifest))
+	require.NoError(t, register("--"+pluginManagerPluginManifestFlag, pluginManifest, "--"+pluginManagerManifestSHA256Flag, digest))
+	require.Len(t, fixture.writes(), 2)
+	for _, write := range fixture.writes() {
+		require.Equal(t, digest, write.body["manifest_sha256"])
+	}
+}
+
+func TestPluginManagerPluginManifestRefusalsSayWhatToDo(t *testing.T) {
+	for code, hint := range map[string]string{
+		pluginPackageManifestRequired: "This plugin's packages are registered with their plugin manifest, so a new package needs its own: pass --plugin-manifest <plugin-manifest.json>, " +
+			"or plan a chart that ships files/plugin-manifest.json",
+		pluginPackageManifestInvalid: "Core refused the plugin manifest, not the registration manifest: register the plugin-manifest.json of this very package, unchanged",
+	} {
+		fixture, ctx := newPluginManagerServer(t)
+		fixture.refuse = map[string]string{pmPostPackages: code}
+		registration := writeTestFile(t, "registration.yaml", "pluginId: "+pmTestPlugin+"\nversion: 1.1.0\n")
+		_, _, err := pmRun(ctx, pmTestCmd, "register-package", registration, "--"+pluginManagerManifestSHA256Flag, pmTestNextPackage, reasonArg, "register 1.1.0")
+		require.EqualError(t, err, "failed to register package "+pmTestNextPackage+" ("+code+"): The fake was told to refuse this request. "+hint, code)
+	}
+}
+
 func TestPluginManagerChangesRequireAReason(t *testing.T) {
 	fixture, ctx := newPluginManagerServer(t)
 	id := uuid.NewString()
@@ -844,11 +921,15 @@ func TestPluginManagerReads(t *testing.T) {
 	_, _, err := pmRun(ctx, pmInstallArgs()...)
 	require.NoError(t, err)
 	id := fixture.installations[0].InstallationId.String()
+	fixture.packages = append(fixture.packages, cp.PluginPackage{
+		PluginId: pmTestPlugin, Version: "1.1.0", ManifestSha256: pmTestNextPackage, HasPluginManifest: true,
+	})
 
 	stdout, stderr, err := pmRun(ctx, testGetCmd, "plugin-packages")
 	require.NoError(t, err)
 	require.Contains(t, stderr, "Plugin Manager revision 5.")
-	require.Regexp(t, `PluginId\s+Version\s+ManifestSha256\s+CreatedAt\s*\n`+pmTestPlugin+`\s+1\.0\.0\s+`+pmTestPackage, stdout)
+	require.Regexp(t, `PluginId\s+Version\s+ManifestSha256\s+HasPluginManifest\s+CreatedAt\s*\n`+pmTestPlugin+`\s+1\.0\.0\s+`+pmTestPackage+`\s+false`, stdout)
+	require.Regexp(t, pmTestPlugin+`\s+1\.1\.0\s+`+pmTestNextPackage+`\s+true`, stdout)
 
 	stdout, _, err = pmRun(ctx, testGetCmd, "plugin-installations")
 	require.NoError(t, err)
@@ -859,6 +940,22 @@ func TestPluginManagerReads(t *testing.T) {
 	require.NoError(t, err)
 	require.Contains(t, stderr, "Installation "+id+" of "+pmTestPlugin+": active, availability available, organizations selected, revision 5.\nDiagnostic plugin_package_digest_mismatch: the plugin runs another package\n")
 	require.Contains(t, stdout, `"organizations": [`)
+
+	for _, source := range []cp.PluginInstallationEntitlementTrustSource{
+		"", cp.PluginInstallationEntitlementTrustSourcePackage, cp.PluginInstallationEntitlementTrustSourceOperatorFile,
+	} {
+		fixture.installations[0].Entitlement = &cp.PluginInstallationEntitlement{TrustSource: source}
+		stdout, stderr, err := pmRun(ctx, testGetCmd, "plugin-installation", id, outFlag, jsonOutput)
+		require.NoError(t, err)
+		var got cp.PluginInstallation
+		require.NoError(t, json.Unmarshal([]byte(stdout), &got))
+		require.Equal(t, source, got.Entitlement.TrustSource)
+		if source == "" {
+			require.NotContains(t, stderr, "trust_source")
+		} else {
+			require.Contains(t, stderr, ", trust_source "+string(source)+", revision 5.")
+		}
+	}
 
 	fixture.hostDisabled = true
 	_, _, err = pmRun(ctx, testGetCmd, "plugin-installations")

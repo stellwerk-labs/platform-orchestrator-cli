@@ -54,6 +54,46 @@ def oci_reference(directory, expected):
     return tag
 
 
+def publication_graph(layout, report):
+    """Validate the inspected index, its direct manifests and unique leaf blobs."""
+    expected = report["index"]
+    oci_reference(layout, expected)
+    root = strict_json((layout / "index.json").read_bytes())["manifests"][0]
+    index = strict_json(blob(layout, root))
+    if index["schemaVersion"] != 2 or index.get("mediaType", root["mediaType"]) != root["mediaType"]:
+        raise ValueError("unexpected OCI image index media type")
+    children = index["manifests"]
+    platforms = {value["manifest"] for value in report["payloads"].values()}
+    attestations = set(report["attestations"])
+    by_digest = {item["digest"]: item for item in children}
+    if len(by_digest) != len(children) or platforms & attestations or by_digest.keys() != platforms | attestations:
+        raise ValueError("OCI graph differs from inspected platform and attestation identities")
+    manifests = [by_digest[key] for key in sorted(platforms)] + [by_digest[key] for key in sorted(attestations)]
+    leaves = {}
+    for descriptor in manifests:
+        manifest = strict_json(blob(layout, descriptor))
+        if (manifest["schemaVersion"] != 2 or descriptor["mediaType"] != "application/vnd.oci.image.manifest.v1+json"
+                or manifest.get("mediaType", descriptor["mediaType"]) != descriptor["mediaType"]):
+            raise ValueError("unexpected OCI child manifest media type")
+        subject = manifest.get("subject")
+        if descriptor["digest"] in attestations:
+            target = descriptor.get("annotations", {}).get("vnd.docker.reference.digest")
+            if target not in platforms or (subject is not None and any(
+                    subject.get(key) != by_digest[target][key] for key in ("digest", "size", "mediaType"))):
+                raise ValueError("attestation subject differs from inspected platform")
+        elif subject is not None:
+            raise ValueError("unexpected runnable manifest subject")
+        for leaf in [manifest["config"], *manifest["layers"]]:
+            identity = {key: leaf[key] for key in ("mediaType", "digest", "size")}
+            if identity["digest"] in leaves:
+                if leaves[identity["digest"]] != identity:
+                    raise ValueError("conflicting OCI leaf descriptors")
+            else:
+                blob(layout, identity)
+                leaves[identity["digest"]] = identity
+    return list(leaves.values()), manifests, root
+
+
 def validate_sbom_layout(directory, expected):
     layout = Path(directory)
     index_file = layout / "index.json"

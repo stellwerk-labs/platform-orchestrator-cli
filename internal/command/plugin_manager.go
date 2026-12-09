@@ -24,6 +24,7 @@ import (
 const (
 	pluginManagerExpectedRevisionFlag = "expected-revision"
 	pluginManagerManifestSHA256Flag   = "manifest-sha256"
+	pluginManagerPluginManifestFlag   = "plugin-manifest"
 	pluginManagerBackendURLFlag       = "backend-url"
 	pluginManagerUIOriginFlag         = "ui-origin"
 	pluginManagerServiceUserFlag      = "service-user"
@@ -40,6 +41,10 @@ const (
 	pluginWorkUnsettled      = "plugin_work_unsettled"
 	pluginInstallationExists = "plugin_installation_exists"
 	pluginRevisionConflict   = "plugin_manager_revision_conflict"
+
+	// Refusals of the plugin manifest a package is registered with.
+	pluginPackageManifestInvalid  = "plugin_package_manifest_invalid"
+	pluginPackageManifestRequired = "plugin_package_manifest_required"
 
 	// Refusals after Core asked IAM about the installation's identities.
 	pluginWorkloadBindingMissing               = "plugin_workload_binding_missing"
@@ -78,7 +83,7 @@ func pluginManagerError(op string, status int, raw []byte, installationID string
 	case pluginWorkUnsettled:
 		return errors.Errorf("%s. Core still holds work of this plugin (operation grants, dispatches or Module reservations) and uninstall has no force option. Stop new work with 'octl plugin-manager disable %s --%s <text>', let the running work settle, then uninstall again", refused, installationID, reasonFlag)
 	case pluginInstallationExists:
-		return errors.Errorf("%s. Continue the existing installation with the same command and --%s", refused, pluginManagerResumeFlag)
+		return errors.Errorf("%s. Continue the existing installation: run 'install' again with --%s, or 'apply' again with the same plan", refused, pluginManagerResumeFlag)
 	case pluginWorkloadBindingMissing:
 		return errors.Errorf("%s. The binding names the installation UUID, so it can only exist after the installation: create it for installation %s with "+
 			"'octl plugin-manager create-identities %s' (or in IAM: POST /plugin-workload-bindings with platform_principal, platform permission plugin_workload_binding_write), then run the command again", refused, installationID, installationID)
@@ -97,6 +102,11 @@ func pluginManagerError(op string, status int, raw []byte, installationID string
 	case pluginInstallationIncomplete:
 		return errors.Errorf("%s. Core cannot serve the installation with this package until what the message names is fixed: the recorded identities, "+
 			"the UI origin or the default approval policies ('octl plugin-manager organization-mode'). Then run the command again", refused)
+	case pluginPackageManifestInvalid:
+		return errors.Errorf("%s. Core refused the plugin manifest, not the registration manifest: register the plugin-manifest.json of this very package, unchanged", refused)
+	case pluginPackageManifestRequired:
+		return errors.Errorf("%s. This plugin's packages are registered with their plugin manifest, so a new package needs its own: pass --%s <plugin-manifest.json>, "+
+			"or plan a chart that ships %s", refused, pluginManagerPluginManifestFlag, pluginChartPluginManifestFile)
 	case pluginRevisionConflict:
 		return errors.Errorf("%s. Review the current state with 'octl get plugin-installations' and run the command again; without --%s it uses the current revision", refused, pluginManagerExpectedRevisionFlag)
 	case "plugin_manager_forbidden":
@@ -182,6 +192,9 @@ func printPluginInstallationState(item cp.PluginInstallation) {
 	if item.TargetPackageSha256 != nil {
 		state += ", upgrade to package " + *item.TargetPackageSha256 + " pending"
 	}
+	if item.Entitlement != nil && item.Entitlement.TrustSource != "" {
+		state += ", trust_source " + string(item.Entitlement.TrustSource)
+	}
 	if item.Revision != nil {
 		state += fmt.Sprintf(", revision %d", *item.Revision)
 	}
@@ -212,6 +225,44 @@ func printPluginInstallationState(item cp.PluginInstallation) {
 		}
 		infoMessageF("%s.", line)
 	}
+}
+
+// packages lists the registered packages.
+func (w *pluginManagerWriter) packages() ([]cp.PluginPackage, error) {
+	r, err := w.client.ListPluginPackagesWithResponse(w.ctx)
+	if err != nil {
+		return nil, errors.Wrap(err, "failed to list plugin packages")
+	} else if r.StatusCode() != http.StatusOK || r.JSON200 == nil {
+		return nil, pluginManagerError("list plugin packages", r.StatusCode(), r.Body, "")
+	}
+	return r.JSON200.Items, nil
+}
+
+// registerPackage registers the package its registration manifest (JSON)
+// describes under the digest of its plugin manifest. pluginManifest is the
+// exact content of that plugin manifest, or nil to register without it.
+func (w *pluginManagerWriter) registerPackage(registration json.RawMessage, digest string, pluginManifest []byte) (cp.PluginPackage, error) {
+	body := cp.PluginPackagePush{ExpectedRevision: w.revision, Reason: w.reason, ManifestSha256: digest, Manifest: registration}
+	if pluginManifest != nil {
+		body.PluginManifest = &pluginManifest
+	}
+	r, err := w.client.PushPluginPackageWithResponse(w.ctx, &cp.PushPluginPackageParams{IdempotencyKey: pluginManagerIdempotencyKey(http.MethodPost, "/plugin-packages", body)}, body)
+	if err != nil {
+		return cp.PluginPackage{}, errors.Wrap(err, "failed to register the package")
+	} else if r.StatusCode() != http.StatusCreated || r.JSON201 == nil {
+		return cp.PluginPackage{}, pluginManagerError("register package "+digest, r.StatusCode(), r.Body, "")
+	}
+	with := "without a plugin manifest"
+	if r.JSON201.HasPluginManifest {
+		with = "with its plugin manifest"
+	}
+	state := fmt.Sprintf("Package %s %s (%s) registered %s", r.JSON201.PluginId, r.JSON201.Version, r.JSON201.ManifestSha256, with)
+	if r.JSON201.Revision != nil {
+		w.revision = *r.JSON201.Revision
+		state += fmt.Sprintf(", revision %d", w.revision)
+	}
+	successMessageF("%s.", state)
+	return *r.JSON201, nil
 }
 
 func (w *pluginManagerWriter) create(body cp.PluginInstallationCreate) (cp.PluginInstallation, error) {
@@ -379,39 +430,59 @@ again replays the recorded answer. Each command prints the resulting state and r
 var RegisterPluginPackage = &cobra.Command{
 	Use:   "register-package <registration-manifest-file>",
 	Args:  cobra.ExactArgs(1),
-	Short: "Register an immutable plugin package from its registration manifest (JSON or YAML)",
-	Long: `Register an immutable plugin package from its registration manifest (JSON or YAML).
+	Short: "Register an immutable plugin package from its registration manifest (JSON or YAML) and its plugin manifest",
+	Long: `Register an immutable plugin package from its registration manifest (JSON or YAML) and its plugin manifest.
 
---manifest-sha256 is the SHA-256 of the package manifest the plugin runtime verifies; installations and upgrades name
-the package by it. Registering the same digest with the same manifest again changes nothing.`,
+The plugin manifest (plugin-manifest.json) is the file of the package the plugin runtime verifies; installations and
+upgrades name the package by its SHA-256. --plugin-manifest sends the file's exact bytes, and --manifest-sha256 then
+defaults to their SHA-256; a --manifest-sha256 that differs is refused before anything is sent. Core checks that the
+plugin manifest names the plugin, version and entitlement of the registration manifest and keeps it with the package.
+When it brings licence trust (entitlement.trust), Core uses that trust for the plugin's licences instead of its
+operator trust file, from the activation on (see 'import-entitlements'). A plugin chart ships the file as
+files/plugin-manifest.json.
+
+Without --plugin-manifest, --manifest-sha256 names the package and Core keeps its operator trust file for the plugin.
+Once a package of a plugin is registered with its plugin manifest, every new package of that plugin needs its own.
+
+Registering the same digest with the same registration manifest again changes nothing, except that a plugin manifest
+is added to a package registered without one. The command prints whether the package is registered with its plugin
+manifest.`,
+	Example: `  # Register the package of a plugin chart with its plugin manifest.
+  helm pull oci://registry.example.com/charts/drift-detection@sha256:<digest> --untar
+  octl plugin-manager register-package drift-detection/files/registration-manifest.json \
+    --plugin-manifest drift-detection/files/plugin-manifest.json --reason "Register Drift Detection"`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		cmd.SilenceUsage = true
 		raw, err := os.ReadFile(args[0])
 		if err != nil {
 			return errors.Wrap(err, "failed to read the registration manifest")
 		}
-		manifest, err := yaml.YAMLToJSON(raw)
+		registration, err := yaml.YAMLToJSON(raw)
 		if err != nil {
 			return errors.Wrap(err, "registration manifest is neither JSON nor YAML")
+		}
+		digest, _ := cmd.Flags().GetString(pluginManagerManifestSHA256Flag)
+		var pluginManifest []byte
+		if path, _ := cmd.Flags().GetString(pluginManagerPluginManifestFlag); path != "" {
+			if pluginManifest, err = os.ReadFile(path); err != nil { //nolint:gosec // G304: the file the operator named
+				return errors.Wrap(err, "failed to read the plugin manifest")
+			}
+			sum := sha256.Sum256(pluginManifest)
+			actual := hex.EncodeToString(sum[:])
+			if digest != "" && digest != actual {
+				return errors.Errorf("the plugin manifest %s has SHA-256 %s, not --%s %s: pass the plugin manifest of this package, or leave --%s out", path, actual, pluginManagerManifestSHA256Flag, digest, pluginManagerManifestSHA256Flag)
+			}
+			digest = actual
 		}
 		w, err := newPluginManagerWriter(cmd)
 		if err != nil {
 			return err
 		}
-		digest, _ := cmd.Flags().GetString(pluginManagerManifestSHA256Flag)
-		body := cp.PluginPackagePush{ExpectedRevision: w.revision, Reason: w.reason, ManifestSha256: digest, Manifest: manifest}
-		r, err := w.client.PushPluginPackageWithResponse(w.ctx, &cp.PushPluginPackageParams{IdempotencyKey: pluginManagerIdempotencyKey(http.MethodPost, "/plugin-packages", body)}, body)
+		registered, err := w.registerPackage(registration, digest, pluginManifest)
 		if err != nil {
-			return errors.Wrap(err, "failed to register the package")
-		} else if r.StatusCode() != http.StatusCreated || r.JSON201 == nil {
-			return pluginManagerError("register package "+digest, r.StatusCode(), r.Body, "")
+			return err
 		}
-		state := fmt.Sprintf("Package %s %s (%s) registered", r.JSON201.PluginId, r.JSON201.Version, r.JSON201.ManifestSha256)
-		if r.JSON201.Revision != nil {
-			state += fmt.Sprintf(", revision %d", *r.JSON201.Revision)
-		}
-		successMessageF("%s.", state)
-		return writePluginManagerResult(cmd, *r.JSON201)
+		return writePluginManagerResult(cmd, registered)
 	},
 }
 
@@ -527,14 +598,12 @@ func identityRecorded(item cp.PluginInstallation, serviceUser, admissionChecker 
 // recordedInstallation finds the installation of the package's plugin that
 // an earlier install recorded, or nil when there is none to resume.
 func (w *pluginManagerWriter) recordedInstallation(digest string) (*cp.PluginInstallation, error) {
-	r, err := w.client.ListPluginPackagesWithResponse(w.ctx)
+	packages, err := w.packages()
 	if err != nil {
-		return nil, errors.Wrap(err, "failed to list plugin packages")
-	} else if r.StatusCode() != http.StatusOK || r.JSON200 == nil {
-		return nil, pluginManagerError("list plugin packages", r.StatusCode(), r.Body, "")
+		return nil, err
 	}
 	pluginId := ""
-	for _, item := range r.JSON200.Items {
+	for _, item := range packages {
 		if item.ManifestSha256 == digest {
 			pluginId = item.PluginId
 		}
@@ -806,8 +875,15 @@ var ImportPluginEntitlements = &cobra.Command{
 	Short: "Import a signed entitlement bundle: licence grants and revocations",
 	Long: `Import a signed entitlement bundle: licence grants and revocations.
 
-Each document must verify against the configured issuer trust, and a grant must name exactly the installation UUID,
-plugin and organization of an enabled installation. A rejected document is reported and never blocks the others.`,
+Each document must verify against the licence trust of its plugin, and a grant must name exactly the installation
+UUID and plugin of an installation, and an organization grant also the organization it is enabled for. A rejected
+document is reported and never blocks the others.
+
+The licence trust of a plugin whose package is registered with a plugin manifest that brings licence trust is that
+trust, but only while the installation is active or disabled; otherwise it is Core's operator trust file. So import
+the licences of such a plugin after its installation was activated: before, Core verifies them against the operator
+trust file and, without one, refuses the bundle. After an upgrade, the trust of the new package counts from the
+activation that switches to it.`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		cmd.SilenceUsage = true
 		bundle, err := os.ReadFile(args[0])
@@ -843,8 +919,9 @@ func init() {
 		write.Flags().Int64(pluginManagerExpectedRevisionFlag, 0, "The Plugin Manager revision the change was decided on (default: the current revision)")
 	}
 
-	RegisterPluginPackage.Flags().String(pluginManagerManifestSHA256Flag, "", "SHA-256 of the package manifest the plugin runtime verifies")
-	_ = RegisterPluginPackage.MarkFlagRequired(pluginManagerManifestSHA256Flag)
+	RegisterPluginPackage.Flags().String(pluginManagerManifestSHA256Flag, "", "SHA-256 of the plugin manifest the plugin runtime verifies (default: the SHA-256 of --plugin-manifest)")
+	RegisterPluginPackage.Flags().String(pluginManagerPluginManifestFlag, "", "The package's plugin manifest (plugin-manifest.json), sent byte for byte")
+	RegisterPluginPackage.MarkFlagsOneRequired(pluginManagerManifestSHA256Flag, pluginManagerPluginManifestFlag)
 
 	InstallPlugin.Flags().String(pluginManagerBackendURLFlag, "", "Origin of the plugin backend")
 	_ = InstallPlugin.MarkFlagRequired(pluginManagerBackendURLFlag)

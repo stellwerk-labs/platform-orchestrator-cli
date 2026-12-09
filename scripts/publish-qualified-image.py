@@ -11,7 +11,7 @@ import sys
 import tempfile
 
 import client_image
-import client_oci
+import oci_publication
 import qualify_release as release
 
 
@@ -46,18 +46,17 @@ def main():
     try:
         phase = "source-receipt"
         dist = Path(sys.argv[1]).resolve()
-        receipt = json.loads((dist / "release-content.json").read_text())
-        producer = receipt["source"]
-        os.environ.update(QUALIFY_SOURCE_SHA=producer["sourceSHA"], QUALIFY_TAG=producer["tag"],
-                          QUALIFY_VERSION=producer["version"])
-        if (os.environ.get("GITHUB_ACTIONS") != "true" or release.identity() != producer or
-                producer["repository"] != "stellwerk-labs/platform-orchestrator-cli"):
+        if (os.environ.get("GITHUB_ACTIONS") != "true"
+                or os.environ.get("GITHUB_REPOSITORY") != "stellwerk-labs/platform-orchestrator-cli"):
             raise ValueError("only the existing public CLI workflow may publish qualified images")
+        phase = "receipt-recheck"
+        receipt = client_image.verify_archive(dist)
+        producer = receipt["source"]
+        if producer["repository"] != os.environ["GITHUB_REPOSITORY"]:
+            raise ValueError("qualified image does not match the approved public repository")
         phase = "repository-visibility"
         if release.checked(["gh", "api", "repos/" + producer["repository"], "--jq", ".private"]).strip() != b"false":
             raise ValueError("public source repository must already exist")
-        phase = "receipt-recheck"
-        release.recheck(dist, dist / "release-content.json")
         tag = producer["version"]
         if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.-]+)?", tag):
             raise ValueError("version cannot be represented as an immutable OCI tag")
@@ -70,18 +69,11 @@ def main():
             phase = "image-reinspection"
             report = client_image.reinspect(dist, receipt, temporary / "inspection")
             layout = dist / receipt["image"]["layout"]
-            source_tag = client_oci.oci_reference(layout, report["index"])
             phase = "destination-absence"
             candidate.assert_image_absent("stellwerk-labs/octl", tag)
-            # No build command exists in this publisher. Copy the inspected index,
-            # including its original platform manifests and BuildKit attestations.
-            phase = "image-copy"
-            release.checked(["oras", "cp", "--no-tty", "--from-oci-layout",
-                             str(layout) + ":" + source_tag, reference])
-            phase = "published-index-check"
-            descriptor = json.loads(release.checked(["oras", "manifest", "fetch", "--descriptor", reference]))
-            if descriptor["digest"] != report["index"]:
-                raise ValueError("published index differs from qualified bytes")
+            phase = "image-publication"
+            oci_publication.push_graph(layout, report, reference,
+                                       oci_publication.RegistryRead.ghcr("stellwerk-labs/octl"))
             immutable = client_image.IMAGE + "@" + report["index"]
             subjects = [immutable] + [client_image.IMAGE + "@" + value["manifest"] for value in report["payloads"].values()]
             for subject in subjects:

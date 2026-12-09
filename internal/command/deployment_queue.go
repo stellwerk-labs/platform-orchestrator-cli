@@ -350,16 +350,18 @@ cancelled item. A request that is being started at this moment cannot be cancell
 var AcknowledgeDeploymentOutcome = &cobra.Command{
 	Use:   "acknowledge-outcome <deployment-id>",
 	Args:  cobra.ExactArgs(1),
-	Short: "Acknowledge the unknown Runner outcome of a failed plugin-dispatched deployment",
-	Long: `Acknowledge the unknown Runner outcome of a failed plugin-dispatched deployment.
+	Short: "Acknowledge the unknown Runner outcome of an eligible retained deployment",
+	Long: `Acknowledge the unknown Runner outcome of an eligible retained deployment.
 
-A failed deployment started by a plugin whose Runner never reported a result blocks its environment: the Runner may
-still be changing it. After confirming that the Runner can no longer change the environment, an operator records that
-with a reason. The deployment's status and history stay unchanged, requests that waited in the queue were rejected, and
-nothing starts by itself: new deploys work again.
+Eligible deployments include plugin-dispatched work and ordinary work retaining Runner capacity, including older
+non-head deployments. Without Runner stop evidence, the Runner may still be changing the environment. After confirming
+that it can no longer do so, an operator records that with a reason. The acknowledgement releases retained ownership
+and wakes environment deletion. The deployment's status and history stay unchanged; nothing starts by itself.
 
-The acknowledgement is accepted only after the deployment's Runner dispatch window closed. 'octl deploy' shows the
-fence and when that is; a refused acknowledgement says it too.`,
+The acknowledgement is accepted only after the deployment's Runner dispatch window closed, without Runner stop
+evidence. It requires deployment.outcome.acknowledge on the environment (organization fallback applies) and an
+attributable user; organization tokens and the system user are refused. Repeating the same reason replays the stored
+acknowledgement; a changed reason conflicts. 'octl deploy' shows an environment fence and when it can be acknowledged.`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		cmd.SilenceUsage = true
 		orgId, err := ShouldOrg(cmd.Context())

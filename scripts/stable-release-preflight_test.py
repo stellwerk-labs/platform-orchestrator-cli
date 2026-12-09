@@ -22,7 +22,8 @@ class StableReleaseTests(unittest.TestCase):
 
     def test_semantic_release_only_assigns_versions(self):
         config = json.loads(Path(__file__).parents[1].joinpath(".releaserc.json").read_text())
-        self.assertEqual([plugin[0] for plugin in config["plugins"]], ["@semantic-release/commit-analyzer"])
+        self.assertEqual(config["plugins"][0][0], "@semantic-release/commit-analyzer")
+        self.assertEqual(config["plugins"][1:], ["./scripts/verify-release-channels.mjs"])
         rules = config["plugins"][0][1]["releaseRules"]
         self.assertIn({"breaking": True, "release": "major"}, rules)
         self.assertIn({"type": "feat", "release": "minor"}, rules)
