@@ -13,6 +13,7 @@
       "parserOpts": {
         "noteKeywords": ["BREAKING CHANGE", "BREAKING CHANGES", "BREAKING"]
       }
-    }]
+    }],
+    "./scripts/verify-release-channels.mjs"
   ]
 }

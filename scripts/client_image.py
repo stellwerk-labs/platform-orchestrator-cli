@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 """Build locally, inspect every original layer, and retain the exact OCI bytes."""
 import datetime
+import hashlib
 import json
 import os
 from pathlib import Path
 import re
 import shutil
+import sys
 
 import client_oci
 import qualify_release as release
@@ -13,6 +15,24 @@ import release_content
 
 
 IMAGE = "ghcr.io/stellwerk-labs/octl"
+ARCHIVE = Path("qualified-content/image-archive/client-image.tar")
+MAX_ARCHIVE_BYTES = 512 * 1024 * 1024
+
+
+def archive_identity(dist):
+    path = dist / ARCHIVE
+    if (path.is_symlink() or path.parent.is_symlink() or path.parent.parent.is_symlink()
+            or not path.is_file() or not 0 < path.stat().st_size <= MAX_ARCHIVE_BYTES):
+        raise ValueError("invalid original CLI OCI archive")
+    with path.open("rb") as source:
+        size = os.fstat(source.fileno()).st_size
+        sha256 = hashlib.file_digest(source, "sha256").hexdigest()
+    return {"path": ARCHIVE.as_posix(), "size": size, "sha256": sha256}
+
+
+def recheck_archive(dist, image):
+    if image.get("archive") != archive_identity(dist):
+        raise ValueError("original CLI OCI archive changed after qualification")
 
 
 def build_environment(environment):
@@ -76,6 +96,7 @@ def build(dist, stage, inspections, producer):
     source = stage / "image-archive"
     source.mkdir()
     shutil.move(archive, source / archive.name)
+    archive_receipt = archive_identity(dist)
     expanded = stage / "image-unpacked"
     release_content.unpack(source, expanded, max_members=100000, max_bytes=512 * 1024 * 1024)
     roots = list(expanded.iterdir())
@@ -125,8 +146,10 @@ def build(dist, stage, inspections, producer):
                                    "subject": [{"name": IMAGE, "digest": {"sha256": report["index"][7:]}}],
                                    "predicateType": release.PROVENANCE, "predicate": predicate})
     files.extend((evidence, provenance))
+    recheck_archive(dist, {"archive": archive_receipt})
     return files, {"digest": report["index"], "layout": "qualified-content/image-layout",
-                   "report": evidence.name, "provenance": provenance.name}
+                   "report": evidence.name, "provenance": provenance.name,
+                   "archive": archive_receipt}
 
 
 def reinspect(dist, receipt, output):
@@ -139,3 +162,24 @@ def reinspect(dist, receipt, output):
                                                        "buildTools": image_tools(), **report}:
         raise ValueError("OCI content changed after qualification")
     return report
+
+
+def verify_archive(dist):
+    receipt_path = dist / "release-content.json"
+    receipt = client_oci.strict_json(receipt_path.read_bytes())
+    producer = receipt["source"]
+    os.environ.update(QUALIFY_SOURCE_SHA=producer["sourceSHA"], QUALIFY_TAG=producer["tag"],
+                      QUALIFY_VERSION=producer["version"])
+    release.recheck(dist, dist / "checksums.txt")
+    for name in ("checksums.txt.sig", "checksums.txt.pem"):
+        sidecar = dist / name
+        if sidecar.is_symlink() or not sidecar.is_file() or sidecar.stat().st_size == 0:
+            raise ValueError("signed CLI receipt checksum evidence is incomplete")
+    recheck_archive(dist, receipt["image"])
+    return receipt
+
+
+if __name__ == "__main__":
+    if len(sys.argv) != 2:
+        raise ValueError("usage: client_image.py DIST")
+    verify_archive(Path(sys.argv[1]).resolve())

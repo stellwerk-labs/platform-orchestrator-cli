@@ -21,7 +21,7 @@ paths:
     post:
       operationId: pushPluginPackage
       summary: Register an immutable plugin package.
-      description: Requires plugin_manager_write. Core validates the registration manifest; the digest names the package manifest that the plugin runtime verifies. Pushing the same digest with the same manifest again changes nothing. Every write is idempotent by key, requires the expected Plugin Manager revision and a reason, and writes one audit event in the same transaction.
+      description: Requires plugin_manager_write. Core validates the registration manifest; the digest names the plugin manifest (plugin-manifest.json) that the plugin runtime verifies. With plugin_manifest, Core also checks those exact bytes against the digest and the registration manifest and refuses them with 400 plugin_package_manifest_invalid; a registration manifest Core refuses gives 400 plugin_manifest_invalid. Once a package of the plugin is registered with its plugin manifest, a new package without one is refused with 409 plugin_package_manifest_required. Pushing the same digest with the same manifest again changes nothing, except that it attaches a plugin_manifest to a package registered without one. The response shows has_plugin_manifest and never the bytes. Every write is idempotent by key, requires the expected Plugin Manager revision and a reason, and writes one audit event in the same transaction.
       tags: [Plugin Manager]
       security: [{userIdHeader: []}]
       parameters:
@@ -432,6 +432,53 @@ paths:
         '403': {$ref: '#/components/responses/403Forbidden'}
         '404': {$ref: '#/components/responses/404NotFound'}
         '409': {$ref: '#/components/responses/409Conflict'}
+  /orgs/{orgId}/environment-custody-handoffs/{handoffId}:
+    put:
+      operationId: handOverEnvironmentCustody
+      summary: Hand an Environment over to one Native Runner on its unchanged state configuration.
+      description: >-
+        Restricted to the Data Plane's admission identity, like Deployment admissions; another identity is refused
+        with 403 deployment_admission_service_forbidden. A new hand-over rechecks that actor_id holds runner_write on
+        the organization (403 plugin_actor_forbidden, 503 authorization_unavailable when IAM cannot answer).
+        Repeating the identical request returns the stored record with 200 and replayed true without that recheck,
+        so the Data Plane can learn the outcome of a hand-over it could not confirm. Under the Environment admission
+        lock Core requires, in this order: an active Environment that is not yet Native-first, no unresolved
+        Deployment admission or plugin dispatch, from_runner_uuid as the Environment's current Runner, Runner rules
+        that select exactly the Runner of native_target, a native_target that passes the check the next Native
+        admission runs, and the current Runner's state configuration digest equal to the target's. The first failed
+        precondition refuses with 409 and one of the error codes already_handed_over_differently,
+        environment_not_active, environment_already_native_first, environment_busy, plugin_operation_open,
+        current_runner_differs, rules_do_not_select_target, target_not_qualified or state_configuration_differs.
+        Otherwise Core advances the Environment admission epoch, records the hand-over, assigns the target Runner,
+        makes the Environment Native-first and emits environment.updated, all in one transaction. The Native
+        admission checks then start at this record. An Environment has at most one hand-over and none back. With
+        dry_run every check runs and nothing is written.
+      tags: [Deployment admissions]
+      security: [{userIdHeader: []}]
+      parameters:
+        - $ref: '#/components/parameters/orgIdPathParam'
+        - {name: handoffId, in: path, required: true, schema: {type: string, format: uuid}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/EnvironmentCustodyHandoffRequest'}
+      responses:
+        '200':
+          description: The stored record of an identical earlier request (replayed true), or the record a dry run would write (dry_run true).
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/EnvironmentCustodyHandoff'}
+        '201':
+          description: The hand-over is recorded.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/EnvironmentCustodyHandoff'}
+        '400': {$ref: '#/components/responses/400BadRequest'}
+        '403': {$ref: '#/components/responses/403Forbidden'}
+        '404': {$ref: '#/components/responses/404NotFound'}
+        '409': {$ref: '#/components/responses/409Conflict'}
+        '503': {$ref: '#/components/responses/503ServiceUnavailable'}
   /orgs/{orgId}/plugins/{pluginId}/projects/{projectUuid}/envs/{environmentUuid}/deployments/{deploymentId}/{materialKind}:
     get:
       operationId: getPluginDeploymentMaterial
@@ -3971,6 +4018,64 @@ components:
           schema:
             $ref: '#/components/schemas/Error'
   schemas:
+    PluginPipelineCompatibility:
+      type: object
+      required: [compatible]
+      properties:
+        compatible: {type: boolean}
+        reason: {type: string}
+    PluginPipelineChoice:
+      type: object
+      required: [reference, version, name, deploy, rollback]
+      properties:
+        reference: {$ref: '#/components/schemas/PipelineReference'}
+        pipeline_id: {type: string, format: uuid}
+        version: {type: integer, minimum: 1}
+        name: {type: string}
+        deploy: {$ref: '#/components/schemas/PluginPipelineCompatibility'}
+        rollback: {$ref: '#/components/schemas/PluginPipelineCompatibility'}
+    PluginPipelineChoices:
+      type: object
+      required: [protocol, versions, default_source]
+      properties:
+        protocol: {type: string, enum: [stellwerk.plugin-pipelines/v1]}
+        versions:
+          type: array
+          items: {$ref: '#/components/schemas/PluginPipelineChoice'}
+        effective_default: {$ref: '#/components/schemas/PipelineReference'}
+        default_source: {type: string, enum: [environment, project, none]}
+        effective_rollback_default: {$ref: '#/components/schemas/PipelineReference'}
+        rollback_default_source: {type: string, enum: [environment, project, none]}
+    PipelineReference:
+      type: object
+      additionalProperties: false
+      required: [digest]
+      properties:
+        version_id: {type: string, format: uuid}
+        builtin: {type: string, enum: [default]}
+        digest: {type: string, pattern: '^[a-f0-9]{64}$'}
+    DeploymentPipelineLifecycle:
+      type: object
+      additionalProperties: false
+      required: [reference, version, digest, phase, infrastructure_applied]
+      properties:
+        reference: {$ref: '#/components/schemas/PipelineReference'}
+        pipeline_id: {type: string, format: uuid}
+        version_id: {type: string, format: uuid}
+        version: {type: integer, minimum: 1}
+        digest: {type: string, pattern: '^[a-f0-9]{64}$'}
+        phase: {type: string}
+        infrastructure_applied: {type: boolean}
+        attention_reason: {type: string}
+        plan_subject: {type: string}
+    DeploymentPipelineBindings:
+      type: object
+      additionalProperties: false
+      required: [forward, forward_only]
+      properties:
+        forward: {$ref: '#/components/schemas/PipelineReference'}
+        rollback: {$ref: '#/components/schemas/PipelineReference'}
+        forward_only: {type: boolean}
     PluginManagerCommand:
       type: object
       additionalProperties: false
@@ -3989,14 +4094,19 @@ components:
       properties:
         expected_revision: {type: integer, format: int64, minimum: 0}
         reason: {type: string, minLength: 1, maxLength: 1000}
-        manifest_sha256: {type: string, pattern: '^[0-9a-f]{64}$', description: SHA-256 of the package manifest the plugin runtime verifies.}
+        manifest_sha256: {type: string, pattern: '^[0-9a-f]{64}$', description: SHA-256 of the plugin manifest (plugin-manifest.json) the plugin runtime verifies.}
+        plugin_manifest:
+          type: string
+          format: byte
+          maxLength: 349528
+          description: 'Optional and write-only. The exact bytes of that plugin manifest, base64-encoded: at most 256 KiB, so at most 349528 characters. The request body of a push is limited to 2 MiB. Core refuses them when their SHA-256 is not manifest_sha256 or they exceed 256 KiB; when schemaVersion is not 1 or pluginId and pluginVersion are not the id and version of manifest; when the entitlement mode, features or limits differ from those of manifest; and when entitlement.trust, the licence trust the package brings for its plugin, is given without mode required, is not a valid trust document of its stated trust_class, or has an issuer whose plugin_ids is not exactly [pluginId].'
         manifest:
           type: object
           description: The registration manifest of the package (identity, migration generation, capabilities, operations, UI contribution, service grants, authorization policies, entitlement declaration). Unknown fields are rejected. migration_generation is the plugin-owned schema generation the package runs on, 0 or absent while the plugin owns no schema. Each capability is declared once and in the plugin's own namespace, as an object with id (plugin.<plugin ID>.<name> with a one-segment name of lowercase letters, digits and inner hyphens, at most 255 characters in all), display_name, description, category, level (read, write or manage) and scopes (organization, project, environment); each operation is declared once and none in Core's host namespace (core., iam.); the UI route_prefix is a slash followed by lowercase segments without a trailing slash, its only spelling.
           x-go-type: json.RawMessage
     PluginPackage:
       type: object
-      required: [manifest_sha256, plugin_id, version, manifest, created_at, created_by]
+      required: [manifest_sha256, plugin_id, version, manifest, has_plugin_manifest, created_at, created_by]
       properties:
         revision: {type: integer, format: int64, description: The Plugin Manager revision this response reflects.}
         manifest_sha256: {type: string}
@@ -4005,6 +4115,7 @@ components:
         manifest:
           type: object
           x-go-type: json.RawMessage
+        has_plugin_manifest: {type: boolean, description: 'Whether the package is registered with its plugin manifest. Core keeps the bytes and never returns them.'}
         created_at: {type: string, format: date-time}
         created_by: {type: string, format: uuid}
     PluginPackagePage:
@@ -4185,8 +4296,13 @@ components:
     PluginInstallationEntitlement:
       type: object
       description: Only when the served package requires a licence. Each enablement shows the grant that covers its organization.
-      required: [enabled_organizations]
+      required: [trust_source, enabled_organizations]
       properties:
+        trust_source:
+          type: string
+          enum: [package, operator_file]
+          x-enum-varnames: [PluginInstallationEntitlementTrustSourcePackage, PluginInstallationEntitlementTrustSourceOperatorFile]
+          description: "The trust Core verifies the installation's licences against: package while the served package's manifest brings licence trust, which then replaces the operator's trust file for this plugin, operator_file otherwise. A package trust of another class than Core's entitlement mode verifies no grant; they show untrusted."
         installation_grant: {$ref: '#/components/schemas/PluginEntitlementGrant'}
         enabled_organizations: {type: integer, minimum: 0, description: "The enabled enablements of the installation, which the installation-wide grant's organization_limit caps."}
     PluginEntitlementGrant:
@@ -4281,6 +4397,7 @@ components:
       additionalProperties: false
       required: [grant_fence, request_id, environment_uuid, mode]
       properties:
+        pipeline: {$ref: '#/components/schemas/PipelineReference'}
         grant_fence: {type: integer, format: int64, minimum: 1}
         request_id: {type: string, minLength: 1, maxLength: 128, pattern: '^[a-zA-Z0-9_-]+$'}
         environment_uuid: {type: string, format: uuid}
@@ -4354,19 +4471,41 @@ components:
         replayed:
           type: boolean
           description: True when this identical acknowledgement had already been recorded.
+    DeploymentAdmissionExternalDispatch:
+      type: object
+      additionalProperties: false
+      required: [plugin_id, operation_id, dispatch_id, fence, request_digest]
+      properties:
+        plugin_id: {type: string}
+        operation_id: {type: string, format: uuid}
+        dispatch_id: {type: string, minLength: 1, maxLength: 128}
+        fence: {type: integer, format: int64, minimum: 1}
+        request_digest: {type: string, pattern: '^[a-f0-9]{64}$'}
     DeploymentAdmissionRequest:
       type: object
       additionalProperties: false
       required: [actor_id, project_uuid, environment_uuid, request_digest, mode, module_versions]
       properties:
+        external_dispatch: {$ref: '#/components/schemas/DeploymentAdmissionExternalDispatch'}
+        native_target: {$ref: '#/components/schemas/NativeExecutionTargetReference'}
+        native_admission_watermark: {$ref: '#/components/schemas/NativeAdmissionWatermark'}
+        pipeline:
+          type: object
+          additionalProperties: false
+          required: [pipeline_id, version_id, version, digest]
+          properties:
+            pipeline_id: {type: string, format: uuid}
+            version_id: {type: string, format: uuid}
+            version: {type: integer, minimum: 1}
+            digest: {type: string, pattern: '^[0-9a-f]{64}$'}
         actor_id: {type: string, format: uuid}
         project_uuid: {type: string, format: uuid}
         environment_uuid: {type: string, format: uuid}
         request_digest: {type: string, pattern: '^[0-9a-f]{64}$'}
         mode:
           type: string
-          enum: [deploy, rollback, destroy]
-          x-enum-varnames: [AdmissionModeDeploy, AdmissionModeRollback, AdmissionModeDestroy]
+          enum: [deploy, rollback, destroy, plan_only, rollback_plan]
+          x-enum-varnames: [AdmissionModeDeploy, AdmissionModeRollback, AdmissionModeDestroy, AdmissionModePlanOnly, AdmissionModeRollbackPlan]
         module_versions:
           description: Exact resolved Module UUID to Version UUID graph admitted for execution.
           type: object
@@ -4388,6 +4527,90 @@ components:
           maxItems: 1000
           uniqueItems: true
           items: {type: string, format: uuid}
+    EnvironmentCustodyHandoffRequest:
+      type: object
+      additionalProperties: false
+      required: [project_uuid, environment_uuid, from_runner_uuid, native_target, actor_id, reason]
+      properties:
+        project_uuid: {type: string, format: uuid}
+        environment_uuid: {type: string, format: uuid}
+        from_runner_uuid:
+          description: The Environment's current Runner as the Data Plane verified it.
+          type: string
+          format: uuid
+        native_target: {$ref: '#/components/schemas/NativeExecutionTargetReference'}
+        actor_id:
+          description: The user who asked for the hand-over and is its audit record.
+          type: string
+          format: uuid
+        reason: {type: string, minLength: 1, maxLength: 1000}
+        dry_run:
+          description: Run every check and write nothing.
+          type: boolean
+          default: false
+    EnvironmentCustodyHandoff:
+      type: object
+      additionalProperties: false
+      required: [handoff_id, project_uuid, environment_uuid, from_runner_id, from_runner_uuid, native_target, actor_id, reason, replayed, dry_run]
+      properties:
+        handoff_id: {type: string, format: uuid}
+        project_uuid: {type: string, format: uuid}
+        environment_uuid: {type: string, format: uuid}
+        from_runner_id: {type: string}
+        from_runner_uuid: {type: string, format: uuid}
+        native_target: {$ref: '#/components/schemas/NativeExecutionTargetReference'}
+        actor_id: {type: string, format: uuid}
+        reason: {type: string}
+        admission_epoch:
+          description: The Environment admission epoch the hand-over advanced to. Omitted for a dry run.
+          type: integer
+          format: int64
+          minimum: 1
+        created_at:
+          description: Omitted for a dry run.
+          type: string
+          format: date-time
+        replayed:
+          description: True when this is the stored record of an identical earlier request.
+          type: boolean
+        dry_run: {type: boolean}
+    NativeAdmissionWatermark:
+      description: Latest Core-checked non-absent Native admission known by the Data Plane. Omitted only for the first Native admission or historical legacy requests; it is not a state-head identifier.
+      type: object
+      additionalProperties: false
+      required: [admission_id, epoch]
+      properties:
+        admission_id:
+          type: string
+          format: uuid
+          pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+        epoch: {type: integer, format: int64, minimum: 1}
+    NativeExecutionTargetReference:
+      description: Exact native Runner authority and typed state-configuration identity. The digest is not rendered backend HCL or retained artifact storage identity.
+      type: object
+      additionalProperties: false
+      required: [runner_id, runner_uuid, runtime_version, pipeline_version, tools_digest, state_backend_type, state_configuration_digest]
+      properties:
+        runner_id:
+          type: string
+          minLength: 2
+          maxLength: 128
+          pattern: '^[a-z][a-z0-9_-]+$'
+        runner_uuid:
+          type: string
+          format: uuid
+          pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+        runtime_version:
+          type: string
+          enum: [stellwerk.runner.rollout/v2]
+          x-enum-varnames: [NativeTargetRuntimeV2]
+        pipeline_version:
+          type: string
+          enum: [stellwerk.pipeline/v2]
+          x-enum-varnames: [NativeTargetPipelineV2]
+        tools_digest: {type: string, pattern: '^[0-9a-f]{64}$'}
+        state_backend_type: {$ref: '#/components/schemas/StateStorageType'}
+        state_configuration_digest: {type: string, pattern: '^[0-9a-f]{64}$'}
     DeploymentAdmissionReceipt:
       type: object
       additionalProperties: false
@@ -4448,14 +4671,21 @@ components:
       additionalProperties: false
       required: [kind, environments]
       properties:
+        pipeline: {$ref: '#/components/schemas/PipelineReference'}
+        rollback_pipeline: {$ref: '#/components/schemas/PipelineReference'}
+        forward_only: {type: boolean}
+        use_rollback_default:
+          x-go-type-skip-optional-pointer: true
+          type: boolean
+          description: Explicit opt-in during plan preparation to resolve a missing rollback pipeline from its own configured default. Absent or false retains legacy explicit rollback selection.
         proof: {$ref: '#/components/schemas/PluginDelegationProof'}
         operation_id: {type: string, format: uuid, description: Background inspection uses this immutable grant and grant_fence instead of a user proof. Current actor authorization is always rechecked.}
         grant_fence: {type: integer, format: int64, minimum: 1}
         request_id: {type: string, minLength: 1, maxLength: 128, description: Required for background inspection. Preserve across retries of the same logical inspection.}
         kind:
           type: string
-          enum: [readiness, plan, deployment, dispatch]
-          x-enum-varnames: [PluginDeploymentReadRequestKindReadiness, PluginDeploymentReadRequestKindPlan, PluginDeploymentReadRequestKindDeployment, PluginDeploymentReadRequestKindDispatch]
+          enum: [readiness, plan, deployment, dispatch, pipeline_choices]
+          x-enum-varnames: [PluginDeploymentReadRequestKindReadiness, PluginDeploymentReadRequestKindPlan, PluginDeploymentReadRequestKindDeployment, PluginDeploymentReadRequestKindDispatch, PluginDeploymentReadRequestKindPipelineChoices]
         environments:
           type: array
           minItems: 1
@@ -4659,6 +4889,19 @@ components:
       additionalProperties: false
       required: [fingerprint, modules, target_versions, environments, actions]
       properties:
+        forward_only: {type: boolean, description: Explicit reviewed opt-out from rollback; absence identifies a retained legacy operation.}
+        pipelines:
+          type: array
+          maxItems: 10000
+          items:
+            type: object
+            additionalProperties: false
+            required: [project_uuid, environment_uuid, forward]
+            properties:
+              project_uuid: {type: string, format: uuid}
+              environment_uuid: {type: string, format: uuid}
+              forward: {$ref: '#/components/schemas/PipelineReference'}
+              rollback: {$ref: '#/components/schemas/PipelineReference'}
         fingerprint: {type: string, pattern: '^[a-f0-9]{64}$'}
         modules:
           type: array
@@ -5114,7 +5357,12 @@ components:
         - project_id
         - env_type_id
         - status
+        - native_first_eligible
       properties:
+        native_first_eligible:
+          type: boolean
+          readOnly: true
+          description: Server-owned Native-first eligibility established only at Environment creation by its selected Native Runner rule. It is never enabled by refresh, labels or deployment input.
         deletion_policy:
           readOnly: true
           description: Canonical accepted deletion options for this lifecycle. Omitted for legacy unknown policy, which requires an explicit DELETE before new Destroy admission. True flags cannot be undone by retries.
@@ -5759,6 +6007,7 @@ components:
         - kubernetes-agent
         - kubernetes-eks
         - serverless-ecs
+        - native-agent
     StateStorageType:
       description: Type of the Terraform Backend used by the runner.
       type: string
@@ -6161,6 +6410,7 @@ components:
       required:
         - org_id
         - id
+        - uuid
         - created_at
         - updated_at
       properties:
@@ -6172,6 +6422,11 @@ components:
           description: The unique identifier for the runner under the organization.
           type: string
           example: my-k8s-runner
+        uuid:
+          description: The server-issued immutable identity of this runner registration. Recreating a deleted runner creates a new identity.
+          type: string
+          format: uuid
+          readOnly: true
         description:
           description: An optional text description for this runner.
           type: string
@@ -6213,6 +6468,7 @@ components:
         - $ref: '#/components/schemas/K8sGkeRunnerConfiguration'
         - $ref: '#/components/schemas/K8sEksRunnerConfiguration'
         - $ref: '#/components/schemas/K8sAgentRunnerConfiguration'
+        - $ref: '#/components/schemas/NativeAgentRunnerConfiguration'
         - $ref: '#/components/schemas/ServerlessEcsRunnerConfiguration'
       discriminator:
         propertyName: type
@@ -6221,6 +6477,7 @@ components:
           kubernetes-gke: '#/components/schemas/K8sGkeRunnerConfiguration'
           kubernetes-eks: '#/components/schemas/K8sEksRunnerConfiguration'
           kubernetes-agent: '#/components/schemas/K8sAgentRunnerConfiguration'
+          native-agent: '#/components/schemas/NativeAgentRunnerConfiguration'
           serverless-ecs: '#/components/schemas/ServerlessEcsRunnerConfiguration'
     RunnerConfigurationUpdate:
       description: The data needed to update the runner configuration.
@@ -6229,6 +6486,7 @@ components:
         - $ref: '#/components/schemas/K8sGkeRunnerConfigurationUpdateBody'
         - $ref: '#/components/schemas/K8sEksRunnerConfigurationUpdateBody'
         - $ref: '#/components/schemas/K8sAgentRunnerConfigurationUpdateBody'
+        - $ref: '#/components/schemas/NativeAgentRunnerConfigurationUpdateBody'
         - $ref: '#/components/schemas/ServerlessEcsRunnerConfigurationUpdateBody'
       discriminator:
         propertyName: type
@@ -6237,6 +6495,7 @@ components:
           kubernetes-gke: '#/components/schemas/K8sGkeRunnerConfigurationUpdateBody'
           kubernetes-eks: '#/components/schemas/K8sEksRunnerConfigurationUpdateBody'
           kubernetes-agent: '#/components/schemas/K8sAgentRunnerConfigurationUpdateBody'
+          native-agent: '#/components/schemas/NativeAgentRunnerConfigurationUpdateBody'
           serverless-ecs: '#/components/schemas/ServerlessEcsRunnerConfigurationUpdateBody'
     InternalRunner:
       type: object
@@ -6547,6 +6806,52 @@ components:
           $ref: '#/components/schemas/RunnerConfiguration'
         state_storage_configuration:
           $ref: '#/components/schemas/StateStorageConfiguration'
+    RunnerExecutionCatalogue:
+      description: Operator-approved public inventory. The digest binds private local configuration and executable bytes; it cannot be reconstructed from this projection. This metadata does not enroll a site or enable native execution by itself.
+      type: object
+      additionalProperties: false
+      required: [contract_version, runtime_version, tools_digest, tools]
+      properties:
+        contract_version:
+          type: string
+          enum: [stellwerk.runner.catalogue/v1]
+        runtime_version:
+          type: string
+          enum: [stellwerk.runner.rollout/v1, stellwerk.runner.rollout/v2]
+        tools_digest:
+          type: string
+          pattern: '^[a-f0-9]{64}$'
+        tools:
+          type: array
+          maxItems: 32
+          items:
+            $ref: '#/components/schemas/RunnerExecutionTool'
+    RunnerExecutionTool:
+      description: Public metadata for one installed approved tool. Contains no executable, environment, credential or local path.
+      type: object
+      additionalProperties: false
+      required: [id, name, phase, retry, required_capabilities]
+      properties:
+        id:
+          type: string
+          minLength: 1
+          maxLength: 128
+          pattern: '^[A-Za-z0-9_.-]+$'
+        name:
+          type: string
+          minLength: 1
+          maxLength: 120
+        phase:
+          type: string
+          enum: [pre_plan, plan_check, post_apply]
+        retry:
+          type: string
+          enum: [read_only, receipt, unsafe]
+        required_capabilities:
+          type: array
+          uniqueItems: true
+          maxItems: 32
+          items: {type: string, minLength: 1, maxLength: 128, pattern: '^[a-z][a-z0-9_.:/-]*$'}
     RunnerConfigurationSummary:
       description: A summary of the runner configuration.
       type: object
@@ -6555,6 +6860,12 @@ components:
           type: integer
           minimum: 1
           description: Configured concurrent job limit. Absent means legacy unlimited admission.
+        capabilities:
+          type: array
+          uniqueItems: true
+          maxItems: 32
+          items: {type: string, minLength: 1, maxLength: 128, pattern: '^[a-z][a-z0-9_.:/-]*$'}
+          description: Operator-declared execution and connectivity capabilities of the configured Runner image and site. Omission preserves existing capabilities on update; null clears them on update only. Bundled software does not imply network access.
         supported_protocols:
           type: array
           items: {type: string}
@@ -6567,10 +6878,19 @@ components:
       description: Runner configuration for a Kubernetes cluster.
       type: object
       properties:
+        native_execution:
+          description: Approved native execution inventory, limited to 64 KiB. Omission preserves it on update; explicit null clears it on update only. Dependent protocols and capabilities must remain consistent.
+          $ref: '#/components/schemas/RunnerExecutionCatalogue'
         max_parallel_jobs:
           type: integer
           minimum: 1
           description: Maximum concurrent jobs across all Environments using this Runner. Omission preserves unlimited legacy admission. Reducing the limit drains existing jobs before new admission.
+        capabilities:
+          type: array
+          uniqueItems: true
+          maxItems: 32
+          items: {type: string, minLength: 1, maxLength: 128, pattern: '^[a-z][a-z0-9_.:/-]*$'}
+          description: Operator-declared execution and connectivity capabilities of the configured Runner image and site. Omission preserves existing capabilities on update; null clears them on update only. Bundled software does not imply network access.
         supported_protocols:
           type: array
           uniqueItems: true
@@ -6593,10 +6913,19 @@ components:
       description: Runner configuration for a GKE cluster.
       type: object
       properties:
+        native_execution:
+          description: Approved native execution inventory, limited to 64 KiB. Omission preserves it on update; explicit null clears it on update only. Dependent protocols and capabilities must remain consistent.
+          $ref: '#/components/schemas/RunnerExecutionCatalogue'
         max_parallel_jobs:
           type: integer
           minimum: 1
           description: Maximum concurrent jobs across all Environments using this Runner. Omission preserves unlimited legacy admission. Reducing the limit drains existing jobs before new admission.
+        capabilities:
+          type: array
+          uniqueItems: true
+          maxItems: 32
+          items: {type: string, minLength: 1, maxLength: 128, pattern: '^[a-z][a-z0-9_.:/-]*$'}
+          description: Operator-declared execution and connectivity capabilities of the configured Runner image and site. Omission preserves existing capabilities on update; null clears them on update only. Bundled software does not imply network access.
         supported_protocols:
           type: array
           uniqueItems: true
@@ -6619,10 +6948,19 @@ components:
       description: Runner configuration for an EKS cluster.
       type: object
       properties:
+        native_execution:
+          description: Approved native execution inventory, limited to 64 KiB. Omission preserves it on update; explicit null clears it on update only. Dependent protocols and capabilities must remain consistent.
+          $ref: '#/components/schemas/RunnerExecutionCatalogue'
         max_parallel_jobs:
           type: integer
           minimum: 1
           description: Maximum concurrent jobs across all Environments using this Runner. Omission preserves unlimited legacy admission. Reducing the limit drains existing jobs before new admission.
+        capabilities:
+          type: array
+          uniqueItems: true
+          maxItems: 32
+          items: {type: string, minLength: 1, maxLength: 128, pattern: '^[a-z][a-z0-9_.:/-]*$'}
+          description: Operator-declared execution and connectivity capabilities of the configured Runner image and site. Omission preserves existing capabilities on update; null clears them on update only. Bundled software does not imply network access.
         supported_protocols:
           type: array
           uniqueItems: true
@@ -6641,14 +6979,79 @@ components:
         - type
         - job
         - cluster
+    NativeAgentRunnerConfiguration:
+      description: A runtime-independent native pool registration. Create requires approved inventory, capabilities and v2 pipeline protocols. Responses preserve absence after explicit clears. The public key, capacity and registration identity remain retained; metadata alone does not activate execution.
+      type: object
+      additionalProperties: false
+      required: [type, key, max_parallel_jobs]
+      properties:
+        type:
+          $ref: '#/components/schemas/RunnerType'
+        key:
+          $ref: '#/components/schemas/K8sAgentRunnerKey'
+        max_parallel_jobs:
+          type: integer
+          minimum: 1
+          description: Explicit admission limit for the logical native pool. There is no unlimited native default. Updating this limit does not stop already admitted work.
+        supported_protocols:
+          type: array
+          uniqueItems: true
+          maxItems: 16
+          items: {type: string, minLength: 1, maxLength: 128}
+          description: Create requires stellwerk.pipeline/v2 and stellwerk.pipeline.plan-apply/v2. Their legacy v1 variants are forbidden. This field may be absent after clearing a disabled registration.
+        capabilities:
+          type: array
+          uniqueItems: true
+          maxItems: 32
+          items: {type: string, minLength: 1, maxLength: 128, pattern: '^[a-z][a-z0-9_.:/-]*$'}
+        native_execution:
+          $ref: '#/components/schemas/RunnerExecutionCatalogue'
+    NativeAgentRunnerConfigurationUpdateBody:
+      description: Updates a retained native registration. Omission preserves fields; clearing only native_execution disables new native admission. Key and capacity cannot be cleared.
+      type: object
+      additionalProperties: false
+      required: [type]
+      properties:
+        type:
+          $ref: '#/components/schemas/RunnerType'
+        key:
+          $ref: '#/components/schemas/K8sAgentRunnerKey'
+        max_parallel_jobs:
+          type: integer
+          minimum: 1
+        supported_protocols:
+          nullable: true
+          type: array
+          uniqueItems: true
+          maxItems: 16
+          items: {type: string, minLength: 1, maxLength: 128}
+        capabilities:
+          nullable: true
+          type: array
+          uniqueItems: true
+          maxItems: 32
+          items: {type: string, minLength: 1, maxLength: 128, pattern: '^[a-z][a-z0-9_.:/-]*$'}
+        native_execution:
+          nullable: true
+          allOf:
+            - $ref: '#/components/schemas/RunnerExecutionCatalogue'
     K8sAgentRunnerConfiguration:
       description: Runner configuration for a Kubernetes Agent.
       type: object
       properties:
+        native_execution:
+          description: Approved native execution inventory, limited to 64 KiB. Omission preserves it on update; explicit null clears it on update only. Dependent protocols and capabilities must remain consistent.
+          $ref: '#/components/schemas/RunnerExecutionCatalogue'
         max_parallel_jobs:
           type: integer
           minimum: 1
           description: Maximum concurrent jobs across all Environments using this Runner. Omission preserves unlimited legacy admission. Reducing the limit drains existing jobs before new admission.
+        capabilities:
+          type: array
+          uniqueItems: true
+          maxItems: 32
+          items: {type: string, minLength: 1, maxLength: 128, pattern: '^[a-z][a-z0-9_.:/-]*$'}
+          description: Operator-declared execution and connectivity capabilities of the configured Runner image and site. Omission preserves existing capabilities on update; null clears them on update only. Bundled software does not imply network access.
         supported_protocols:
           type: array
           uniqueItems: true
@@ -6671,10 +7074,19 @@ components:
       description: Runner configuration for executing on AWS ECS Fargate.
       type: object
       properties:
+        native_execution:
+          description: Approved native execution inventory, limited to 64 KiB. Omission preserves it on update; explicit null clears it on update only. Dependent protocols and capabilities must remain consistent.
+          $ref: '#/components/schemas/RunnerExecutionCatalogue'
         max_parallel_jobs:
           type: integer
           minimum: 1
           description: Maximum concurrent jobs across all Environments using this Runner. Omission preserves unlimited legacy admission. Reducing the limit drains existing jobs before new admission.
+        capabilities:
+          type: array
+          uniqueItems: true
+          maxItems: 32
+          items: {type: string, minLength: 1, maxLength: 128, pattern: '^[a-z][a-z0-9_.:/-]*$'}
+          description: Operator-declared execution and connectivity capabilities of the configured Runner image and site. Omission preserves existing capabilities on update; null clears them on update only. Bundled software does not imply network access.
         supported_protocols:
           type: array
           uniqueItems: true
@@ -6795,11 +7207,23 @@ components:
       description: Object to update an existing runner configuration for a Kubernetes cluster.
       type: object
       properties:
+        native_execution:
+          description: Approved native execution inventory, limited to 64 KiB. Omission preserves it on update; explicit null clears it on update only. Dependent protocols and capabilities must remain consistent.
+          nullable: true
+          allOf:
+            - $ref: '#/components/schemas/RunnerExecutionCatalogue'
         max_parallel_jobs:
           nullable: true
           type: integer
           minimum: 1
           description: Maximum concurrent jobs across all Environments using this Runner. Omission preserves the configured value. Explicit null clears the limit to unlimited. Reducing the limit drains existing jobs before new admission.
+        capabilities:
+          nullable: true
+          type: array
+          uniqueItems: true
+          maxItems: 32
+          items: {type: string, minLength: 1, maxLength: 128, pattern: '^[a-z][a-z0-9_.:/-]*$'}
+          description: Operator-declared execution and connectivity capabilities of the configured Runner image and site. Omission preserves existing capabilities on update; null clears them on update only. Bundled software does not imply network access.
         supported_protocols:
           nullable: true
           type: array
@@ -6821,11 +7245,23 @@ components:
       description: Object to update an existing runner configuration for a GKE cluster.
       type: object
       properties:
+        native_execution:
+          description: Approved native execution inventory, limited to 64 KiB. Omission preserves it on update; explicit null clears it on update only. Dependent protocols and capabilities must remain consistent.
+          nullable: true
+          allOf:
+            - $ref: '#/components/schemas/RunnerExecutionCatalogue'
         max_parallel_jobs:
           nullable: true
           type: integer
           minimum: 1
           description: Maximum concurrent jobs across all Environments using this Runner. Omission preserves the configured value. Explicit null clears the limit to unlimited. Reducing the limit drains existing jobs before new admission.
+        capabilities:
+          nullable: true
+          type: array
+          uniqueItems: true
+          maxItems: 32
+          items: {type: string, minLength: 1, maxLength: 128, pattern: '^[a-z][a-z0-9_.:/-]*$'}
+          description: Operator-declared execution and connectivity capabilities of the configured Runner image and site. Omission preserves existing capabilities on update; null clears them on update only. Bundled software does not imply network access.
         supported_protocols:
           nullable: true
           type: array
@@ -6847,11 +7283,23 @@ components:
       description: Object to update an existing runner configuration for an EKS cluster.
       type: object
       properties:
+        native_execution:
+          description: Approved native execution inventory, limited to 64 KiB. Omission preserves it on update; explicit null clears it on update only. Dependent protocols and capabilities must remain consistent.
+          nullable: true
+          allOf:
+            - $ref: '#/components/schemas/RunnerExecutionCatalogue'
         max_parallel_jobs:
           nullable: true
           type: integer
           minimum: 1
           description: Maximum concurrent jobs across all Environments using this Runner. Omission preserves the configured value. Explicit null clears the limit to unlimited. Reducing the limit drains existing jobs before new admission.
+        capabilities:
+          nullable: true
+          type: array
+          uniqueItems: true
+          maxItems: 32
+          items: {type: string, minLength: 1, maxLength: 128, pattern: '^[a-z][a-z0-9_.:/-]*$'}
+          description: Operator-declared execution and connectivity capabilities of the configured Runner image and site. Omission preserves existing capabilities on update; null clears them on update only. Bundled software does not imply network access.
         supported_protocols:
           nullable: true
           type: array
@@ -6873,11 +7321,23 @@ components:
       description: Object to update an existing runner configuration for a Kubernetes Agent.
       type: object
       properties:
+        native_execution:
+          description: Approved native execution inventory, limited to 64 KiB. Omission preserves it on update; explicit null clears it on update only. Dependent protocols and capabilities must remain consistent.
+          nullable: true
+          allOf:
+            - $ref: '#/components/schemas/RunnerExecutionCatalogue'
         max_parallel_jobs:
           nullable: true
           type: integer
           minimum: 1
           description: Maximum concurrent jobs across all Environments using this Runner. Omission preserves the configured value. Explicit null clears the limit to unlimited. Reducing the limit drains existing jobs before new admission.
+        capabilities:
+          nullable: true
+          type: array
+          uniqueItems: true
+          maxItems: 32
+          items: {type: string, minLength: 1, maxLength: 128, pattern: '^[a-z][a-z0-9_.:/-]*$'}
+          description: Operator-declared execution and connectivity capabilities of the configured Runner image and site. Omission preserves existing capabilities on update; null clears them on update only. Bundled software does not imply network access.
         supported_protocols:
           nullable: true
           type: array
@@ -6899,11 +7359,23 @@ components:
       description: Runner configuration for executing on AWS ECS Fargate.
       type: object
       properties:
+        native_execution:
+          description: Approved native execution inventory, limited to 64 KiB. Omission preserves it on update; explicit null clears it on update only. Dependent protocols and capabilities must remain consistent.
+          nullable: true
+          allOf:
+            - $ref: '#/components/schemas/RunnerExecutionCatalogue'
         max_parallel_jobs:
           nullable: true
           type: integer
           minimum: 1
           description: Maximum concurrent jobs across all Environments using this Runner. Omission preserves the configured value. Explicit null clears the limit to unlimited. Reducing the limit drains existing jobs before new admission.
+        capabilities:
+          nullable: true
+          type: array
+          uniqueItems: true
+          maxItems: 32
+          items: {type: string, minLength: 1, maxLength: 128, pattern: '^[a-z][a-z0-9_.:/-]*$'}
+          description: Operator-declared execution and connectivity capabilities of the configured Runner image and site. Omission preserves existing capabilities on update; null clears them on update only. Bundled software does not imply network access.
         supported_protocols:
           nullable: true
           type: array

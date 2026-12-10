@@ -4,6 +4,21 @@
 
 The Stellwerk CLI for platform-orchestrator-cp, platform-orchestrator-dp and platform-orchestrator-iam.
 
+## Deployment pipeline availability
+
+Deployment pipelines are available with octl [v2.6.0](docs/releases/v2.6.0.md)
+and the matching platform components. Native agents need a compatible
+execution catalogue and registered capabilities. Activate native execution
+explicitly after upgrading the components.
+
+The built-in Default applies directly. On a native agent that announces
+`state.guard.v1`, `default@2` can hold an unexpectedly empty state for an
+authorized decision. Other native agents use `default@1`. Job Runners keep
+their existing deployment path. A Plan is an explicit action or part of the
+selected pipeline. Publishing
+a pipeline leaves existing policy in place until an authorized operator
+selects the version or updates deployment policy.
+
 ## License
 
 Release archives and the CLI release image include `licenses/`: the application's EUPL
@@ -92,6 +107,40 @@ original bytes by default. Use `--pretty` for readable redirected output or
 `--raw` to retain original content. `NO_COLOR` and `TERM=dumb` suppress colors.
 The same flags apply to `octl rollout logs`; an explicit rollout `--out` keeps
 its existing raw-output behavior. Encrypted log responses are never formatted.
+
+## Environment hand-over to a Native Runner
+
+For native pipeline controls, saved Plans, exact builtin selection and operator
+commands, see [Pipeline operations](docs/pipeline-operations.md).
+
+A Native Runner (agent) cannot deploy an environment that a job Runner deployed.
+`octl environments hand-over-runner` moves one environment to one Native Runner
+on the same state configuration. It cannot be undone: there is no hand-back, and
+the environment stays bound to the agent's current registration and state
+configuration.
+
+Before handing over, confirm with the agent's own access that the environment's
+state is there and current, because empty state goes unnoticed. Point the Runner
+rules at the agent, then repeat a dry run until it passes. It records nothing.
+A refusal lists the Data Plane's blockers and Core's first failed precondition.
+The CLI adds the remedy for `runner_stop_unproven`
+(`--attest-legacy-writers-stopped`) and for a deployment's `outcome_unreconciled`
+(`octl deployments acknowledge-outcome`):
+
+```bash
+octl environments hand-over-runner my-project my-env --runner my-agent --reason "move to the agent" --dry-run
+octl environments hand-over-runner my-project my-env --runner my-agent --reason "move to the agent"
+octl get environment-hand-over my-project my-env
+```
+
+The real run asks for confirmation unless `--no-prompt` is given. A hand-over
+answered with `handoff_outcome_unknown` stays `prepared` and fences the
+environment: new deployments are refused or wait in its queue.
+`octl get environment-hand-over` shows the record and its `state`, `prepared` or
+`committed`. Running the hand-over again without `--dry-run` finishes it, or
+clears it if Core refuses; a repetition keeps the recorded reason. The command's
+`--help` lists what to check and the permissions it needs. Both commands require
+a Data Plane that serves the hand-over route.
 
 ## Install
 

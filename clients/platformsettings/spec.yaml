@@ -1,0 +1,259 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "Installation maintenance coordination",
+    "version": "unreleased"
+  },
+  "paths": {
+    "/plugins/{pluginId}/maintenance": {
+      "get": {
+        "operationId": "readPluginMaintenance",
+        "description": "Only the service principal of the active or disabled installation may read this policy. Installation identity and package digest must match the runtime configuration. No operator write authority is granted.",
+        "parameters": [
+          {
+            "name": "pluginId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Desired durable barrier",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PluginMaintenanceReport"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Wrong installed service principal"
+          },
+          "503": {
+            "description": "Policy unavailable, pause new work"
+          }
+        }
+      }
+    },
+    "/platform-settings/maintenance-status": {
+      "get": {
+        "operationId": "readInstallationMaintenanceStatus",
+        "description": "Human platform_settings_read holders only. Counts overlap. Ready requires an enabled matching revision at Core and all installed plugins, no unknown report and no unresolved managed work.",
+        "responses": {
+          "200": {
+            "description": "Current readiness snapshot; unknown never means ready",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "revision",
+                    "enabled",
+                    "state",
+                    "plugins"
+                  ],
+                  "properties": {
+                    "revision": {
+                      "type": "integer",
+                      "format": "int64"
+                    },
+                    "enabled": {
+                      "type": "boolean"
+                    },
+                    "state": {
+                      "type": "string",
+                      "enum": [
+                        "running",
+                        "resuming",
+                        "draining",
+                        "ready",
+                        "unknown"
+                      ]
+                    },
+                    "diagnostic": {
+                      "type": "string"
+                    },
+                    "plugins": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/PluginMaintenanceReport"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Installation read permission required"
+          }
+        }
+      }
+    },
+    "/platform-settings/job-runners": {
+      "get": {
+        "operationId": "readJobRunnerRetirement",
+        "description": "Human platform_settings_read holders only. Lists, for each organization, its job Runners (every Runner type except native-agent) with the number of Environments assigned to each, and every Environment that is not Native-first. An Environment without a Runner adopts the native agent its Runner rules select on its next deploy; one with a Runner needs a hand-over. Each list holds at most 1000 rows; truncated says that rows were left out. Read-only and never cached.",
+        "responses": {
+          "200": {
+            "description": "What retiring job Runners leaves",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobRunnerRetirement"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Installation read permission required"
+          },
+          "503": {
+            "description": "Platform authorization unavailable"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "MaintenanceState": {
+        "type": "object",
+        "required": [
+          "revision",
+          "enabled"
+        ],
+        "properties": {
+          "revision": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1
+          },
+          "enabled": {
+            "type": "boolean"
+          }
+        }
+      },
+      "PluginMaintenanceReport": {
+        "type": "object",
+        "required": [
+          "installation_id",
+          "package_sha256",
+          "revision",
+          "enabled",
+          "unresolved",
+          "parked"
+        ],
+        "properties": {
+          "revision": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "installation_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "package_sha256": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "unresolved": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "parked": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          }
+        }
+      },
+      "JobRunnerRetirement": {
+        "type": "object",
+        "required": [
+          "organizations",
+          "truncated"
+        ],
+        "properties": {
+          "organizations": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "org_id",
+                "job_runners",
+                "environments"
+              ],
+              "properties": {
+                "org_id": {
+                  "type": "string"
+                },
+                "job_runners": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "id",
+                      "type",
+                      "environments"
+                    ],
+                    "properties": {
+                      "id": {
+                        "type": "string"
+                      },
+                      "type": {
+                        "type": "string"
+                      },
+                      "environments": {
+                        "type": "integer",
+                        "format": "int64",
+                        "minimum": 0,
+                        "description": "Environments assigned to the Runner"
+                      }
+                    }
+                  }
+                },
+                "environments": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "project_id",
+                      "env_id",
+                      "runner_id"
+                    ],
+                    "properties": {
+                      "project_id": {
+                        "type": "string"
+                      },
+                      "env_id": {
+                        "type": "string"
+                      },
+                      "runner_id": {
+                        "type": "string",
+                        "nullable": true,
+                        "description": "Null: adopts its native agent on its next deploy. Otherwise: needs a hand-over."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "truncated": {
+            "type": "boolean"
+          }
+        }
+      }
+    }
+  }
+}
