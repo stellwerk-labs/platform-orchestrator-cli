@@ -34,7 +34,7 @@ func TestReleaseBinarySecurity(t *testing.T) {
 	var rendered bytes.Buffer
 	require.NoError(t, parsed.Execute(&rendered, map[string]string{"Version": "2.4.0", "Commit": strings.Repeat("1", 40)}))
 	for key, value := range map[string]string{
-		"GOTOOLCHAIN": "go1.26.11", "GOWORK": "off", "GOENV": "off", "CGO_ENABLED": "0",
+		"GOTOOLCHAIN": "go1.26.12", "GOWORK": "off", "GOENV": "off", "CGO_ENABLED": "0",
 		"GOFLAGS": "", "GOEXPERIMENT": "", "GOARM": "", "GOAMD64": "",
 	} {
 		t.Setenv(key, value)

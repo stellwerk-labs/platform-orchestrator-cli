@@ -6,7 +6,7 @@ The Stellwerk CLI for platform-orchestrator-cp, platform-orchestrator-dp and pla
 
 ## Deployment pipeline availability
 
-Deployment pipelines are available with octl [v2.6.0](docs/releases/v2.6.0.md)
+Deployment pipelines are available with octl [v2.6.1](docs/releases/v2.6.1.md)
 and the matching platform components. Native agents need a compatible
 execution catalogue and registered capabilities. Activate native execution
 explicitly after upgrading the components.

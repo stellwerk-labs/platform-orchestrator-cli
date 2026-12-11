@@ -1,6 +1,6 @@
 # Author, publish and select project pipelines
 
-Use [octl `v2.6.0`](../../docs/releases/v2.6.0.md) with the matching
+Use [octl `v2.6.1`](../../docs/releases/v2.6.1.md) with the matching
 Control Plane, Data Plane and native Runner. Native execution requires
 operator activation.
 

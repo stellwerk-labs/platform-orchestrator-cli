@@ -72,7 +72,7 @@ sboms:
     cmd: qualify-release-content.sh
     args: []
     env:
-      - GOTOOLCHAIN=go1.26.11
+      - GOTOOLCHAIN=go1.26.12
       - GOWORK=off
       - GOENV=off
       - QUALIFY_SOURCE_SHA={{ .FullCommit }}
