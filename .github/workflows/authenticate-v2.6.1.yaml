@@ -1,0 +1,202 @@
+name: Authenticate retained CLI v2.6.1
+
+on:
+  workflow_dispatch:
+    inputs:
+      workflow_sha:
+        description: Exact approved CLI Main workflow commit
+        required: true
+        type: string
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash
+
+concurrency:
+  group: release-${{ github.repository }}
+  cancel-in-progress: false
+
+env:
+  APPROVED_WORKFLOW_SHA: ${{ inputs.workflow_sha }}
+  GOTOOLCHAIN: go1.26.12
+  GOWORK: 'off'
+  GOENV: 'off'
+  GOFLAGS: ''
+  GOEXPERIMENT: ''
+  PYTHONDONTWRITEBYTECODE: '1'
+
+jobs:
+  authenticate:
+    if: github.repository == 'stellwerk-labs/platform-orchestrator-cli' && github.ref == 'refs/heads/main' && github.sha == inputs.workflow_sha && github.run_attempt == 1 && github.actor_id == '17740199'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      actions: read
+      contents: read
+      id-token: write
+    outputs:
+      artifact: ${{ steps.retain.outputs.artifact-id }}
+      manifest: ${{ steps.sign.outputs.manifest }}
+    steps:
+      - name: Checkout approved authenticator
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: recovery
+          persist-credentials: false
+
+      - name: Checkout unchanged v2.6.1 source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: f9cae08fc02888b6f06baa6db4018f785c2be0a0
+          fetch-depth: 0
+          path: payload
+          persist-credentials: false
+
+      - name: Set up the fixed Cosign and qualified payload compilers
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: '1.27.5'
+          cache: false
+
+      - name: Install verified release tools
+        run: |
+          payload/scripts/install-release-tools.sh "$RUNNER_TEMP/release-tools"
+          payload/scripts/install-oras.sh "$RUNNER_TEMP/release-tools"
+          recovery/scripts/install-cli-recovery-cosign.sh "$RUNNER_TEMP/cli-recovery-cosign"
+          echo "$RUNNER_TEMP/release-tools" >> "$GITHUB_PATH"
+          echo "$RUNNER_TEMP/cli-recovery-cosign" >> "$GITHUB_PATH"
+
+      - name: Verify the original build and authenticate the retained bytes
+        id: sign
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 recovery/scripts/authenticate-v2.6.1.py sign payload "$RUNNER_TEMP/retained"
+
+      - name: Retain authentication and exact signed assets before publishing
+        id: retain
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: cli-v2.6.1-authenticated-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/retained
+            !${{ runner.temp }}/retained/qualified-content/image-layout/**
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+
+      - name: Retain partial signing evidence for reconciliation
+        if: failure() && steps.sign.outcome == 'failure'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: cli-v2.6.1-partial-authentication-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/retained/authentication-bundles
+          if-no-files-found: ignore
+          retention-days: 14
+
+  legacy-compatibility:
+    needs: authenticate
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - name: Checkout approved verifier
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: recovery
+          persist-credentials: false
+
+      - name: Checkout unchanged v2.6.1 source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: f9cae08fc02888b6f06baa6db4018f785c2be0a0
+          fetch-depth: 0
+          path: payload
+          persist-credentials: false
+
+      - name: Download the exact authenticated artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.authenticate.outputs.artifact }}
+          path: ${{ runner.temp }}/retained
+          digest-mismatch: error
+
+      - name: Fetch the pinned historical reader
+        run: |
+          curl --fail --silent --show-error --location --max-time 120 \
+            https://github.com/sigstore/cosign/releases/download/v2.6.1/cosign-linux-amd64 \
+            --output "$RUNNER_TEMP/cosign-legacy"
+          chmod 700 "$RUNNER_TEMP/cosign-legacy"
+
+      - name: Verify all 13 detached signatures online with the historical reader
+        env:
+          SIGNED_MANIFEST: ${{ needs.authenticate.outputs.manifest }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 recovery/scripts/authenticate-v2.6.1.py legacy payload "$RUNNER_TEMP/retained" \
+            --legacy-reader "$RUNNER_TEMP/cosign-legacy"
+
+  publish:
+    needs: [authenticate, legacy-compatibility]
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    permissions:
+      actions: read
+      contents: write
+      id-token: write
+      packages: write
+    steps:
+      - name: Checkout approved publisher
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: recovery
+          persist-credentials: false
+
+      - name: Checkout unchanged v2.6.1 source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: f9cae08fc02888b6f06baa6db4018f785c2be0a0
+          fetch-depth: 0
+          path: payload
+          persist-credentials: false
+
+      - name: Download the exact authenticated artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.authenticate.outputs.artifact }}
+          path: ${{ runner.temp }}/retained
+          digest-mismatch: error
+
+      - name: Set up the fixed Cosign and qualified payload compilers
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: '1.27.5'
+          cache: false
+
+      - name: Install verified release tools
+        run: |
+          payload/scripts/install-release-tools.sh "$RUNNER_TEMP/release-tools"
+          payload/scripts/install-oras.sh "$RUNNER_TEMP/release-tools"
+          recovery/scripts/install-cli-recovery-cosign.sh "$RUNNER_TEMP/cli-recovery-cosign"
+          echo "$RUNNER_TEMP/release-tools" >> "$GITHUB_PATH"
+          echo "$RUNNER_TEMP/cli-recovery-cosign" >> "$GITHUB_PATH"
+
+      - name: Login to GitHub Container Registry
+        uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4.0.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+      - name: Publish retained bytes and complete draft 477851049
+        env:
+          SIGNED_MANIFEST: ${{ needs.authenticate.outputs.manifest }}
+          GH_TOKEN: ${{ github.token }}
+          GH_PAT: ${{ secrets.GH_PAT }}
+        run: python3 recovery/scripts/authenticate-v2.6.1.py publish payload "$RUNNER_TEMP/retained"

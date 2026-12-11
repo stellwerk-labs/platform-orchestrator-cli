@@ -18,10 +18,10 @@ import qualify_release as release
 SLSA_PREDICATE_TYPE = "https://slsa.dev/provenance/v1"
 
 
-def verify_attestation(reference, kind, predicate, producer, verify_flags=()):
+def verify_attestation(reference, kind, predicate, certificate_identity, verify_flags=()):
     output = release.checked([
         "cosign", "verify-attestation", "--type", kind,
-        "--certificate-identity", "https://github.com/" + producer["workflowRef"],
+        "--certificate-identity", certificate_identity,
         "--certificate-oidc-issuer", "https://token.actions.githubusercontent.com", *verify_flags, reference,
     ])
     statements = []
@@ -41,7 +41,7 @@ def verify_attestation(reference, kind, predicate, producer, verify_flags=()):
     raise ValueError("verified attestation does not bind the qualified predicate and subject")
 
 
-def main(dist=None, *, promote_aliases=True, sign_flags=(), verify_flags=()):
+def main(dist=None, *, promote_aliases=True, sign_flags=(), verify_flags=(), certificate_identity=None):
     phase = "entrypoint"
     try:
         phase = "source-receipt"
@@ -52,6 +52,7 @@ def main(dist=None, *, promote_aliases=True, sign_flags=(), verify_flags=()):
         phase = "receipt-recheck"
         receipt = client_image.verify_archive(dist)
         producer = receipt["source"]
+        certificate_identity = certificate_identity or "https://github.com/" + producer["workflowRef"]
         if producer["repository"] != os.environ["GITHUB_REPOSITORY"]:
             raise ValueError("qualified image does not match the approved public repository")
         phase = "repository-visibility"
@@ -80,7 +81,7 @@ def main(dist=None, *, promote_aliases=True, sign_flags=(), verify_flags=()):
                 phase = "image-signature"
                 release.checked(["cosign", "sign", "--yes", *sign_flags, subject])
                 phase = "image-signature-verification"
-                release.checked(["cosign", "verify", "--certificate-identity", "https://github.com/" + producer["workflowRef"],
+                release.checked(["cosign", "verify", "--certificate-identity", certificate_identity,
                                  "--certificate-oidc-issuer", "https://token.actions.githubusercontent.com", *verify_flags, subject])
             phase = "slsa-attestation"
             provenance = json.loads((dist / receipt["image"]["provenance"]).read_text())["predicate"]
@@ -89,14 +90,15 @@ def main(dist=None, *, promote_aliases=True, sign_flags=(), verify_flags=()):
             release.checked(["cosign", "attest", "--yes", *sign_flags, "--type", SLSA_PREDICATE_TYPE,
                              "--predicate", str(predicate_file), immutable])
             phase = "slsa-attestation-verification"
-            verify_attestation(immutable, SLSA_PREDICATE_TYPE, provenance, producer, verify_flags)
+            verify_attestation(immutable, SLSA_PREDICATE_TYPE, provenance, certificate_identity, verify_flags)
             for arch, payload in report["payloads"].items():
                 phase = "spdx-attestation"
                 predicate_file = dist / ("octl-image-linux-" + arch + ".spdx.json")
                 subject = client_image.IMAGE + "@" + payload["manifest"]
                 release.checked(["cosign", "attest", "--yes", *sign_flags, "--type", "spdxjson", "--predicate", str(predicate_file), subject])
                 phase = "spdx-attestation-verification"
-                verify_attestation(subject, "spdxjson", json.loads(predicate_file.read_text()), producer, verify_flags)
+                verify_attestation(subject, "spdxjson", json.loads(predicate_file.read_text()),
+                                   certificate_identity, verify_flags)
             # Preserve the pre-existing stable-channel aliases only after the exact
             # immutable version, signatures and predicates have all been verified.
             if promote_aliases and "-" not in tag:
