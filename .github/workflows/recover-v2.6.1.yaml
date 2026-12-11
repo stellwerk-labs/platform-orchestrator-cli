@@ -153,17 +153,23 @@ jobs:
           go-version: '1.26.12'
           cache-dependency-path: payload/go.sum
 
-      - name: Install pinned Cosign
-        uses: sigstore/cosign-installer@7e8b541eb2e61bf99390e1afd4be13a184e9ebc5 # v3.10.1
-        with:
-          cosign-release: 'v2.6.1'
-
       - name: Install verified release tools
         working-directory: payload
         run: |
           ./scripts/install-release-tools.sh "$RUNNER_TEMP/release-tools"
           ./scripts/install-oras.sh "$RUNNER_TEMP/release-tools"
           echo "$RUNNER_TEMP/release-tools" >> "$GITHUB_PATH"
+
+      - name: Set up the fixed Cosign compiler
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: '1.27.5'
+          cache: false
+
+      - name: Reproduce the scanned Cosign executable
+        run: |
+          recovery/scripts/install-cli-recovery-cosign.sh "$RUNNER_TEMP/cli-recovery-cosign"
+          echo "$RUNNER_TEMP/cli-recovery-cosign" >> "$GITHUB_PATH"
 
       - name: Verify original upload before signing the retained files
         id: sign

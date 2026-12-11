@@ -41,7 +41,7 @@ def verify_attestation(reference, kind, predicate, producer, verify_flags=()):
     raise ValueError("verified attestation does not bind the qualified predicate and subject")
 
 
-def main(dist=None, *, promote_aliases=True, verify_flags=()):
+def main(dist=None, *, promote_aliases=True, sign_flags=(), verify_flags=()):
     phase = "entrypoint"
     try:
         phase = "source-receipt"
@@ -78,7 +78,7 @@ def main(dist=None, *, promote_aliases=True, verify_flags=()):
             subjects = [immutable] + [client_image.IMAGE + "@" + value["manifest"] for value in report["payloads"].values()]
             for subject in subjects:
                 phase = "image-signature"
-                release.checked(["cosign", "sign", "--yes", subject])
+                release.checked(["cosign", "sign", "--yes", *sign_flags, subject])
                 phase = "image-signature-verification"
                 release.checked(["cosign", "verify", "--certificate-identity", "https://github.com/" + producer["workflowRef"],
                                  "--certificate-oidc-issuer", "https://token.actions.githubusercontent.com", *verify_flags, subject])
@@ -86,7 +86,7 @@ def main(dist=None, *, promote_aliases=True, verify_flags=()):
             provenance = json.loads((dist / receipt["image"]["provenance"]).read_text())["predicate"]
             predicate_file = temporary / "producer.json"
             release.write_json(predicate_file, provenance)
-            release.checked(["cosign", "attest", "--yes", "--type", SLSA_PREDICATE_TYPE,
+            release.checked(["cosign", "attest", "--yes", *sign_flags, "--type", SLSA_PREDICATE_TYPE,
                              "--predicate", str(predicate_file), immutable])
             phase = "slsa-attestation-verification"
             verify_attestation(immutable, SLSA_PREDICATE_TYPE, provenance, producer, verify_flags)
@@ -94,7 +94,7 @@ def main(dist=None, *, promote_aliases=True, verify_flags=()):
                 phase = "spdx-attestation"
                 predicate_file = dist / ("octl-image-linux-" + arch + ".spdx.json")
                 subject = client_image.IMAGE + "@" + payload["manifest"]
-                release.checked(["cosign", "attest", "--yes", "--type", "spdxjson", "--predicate", str(predicate_file), subject])
+                release.checked(["cosign", "attest", "--yes", *sign_flags, "--type", "spdxjson", "--predicate", str(predicate_file), subject])
                 phase = "spdx-attestation-verification"
                 verify_attestation(subject, "spdxjson", json.loads(predicate_file.read_text()), producer, verify_flags)
             # Preserve the pre-existing stable-channel aliases only after the exact

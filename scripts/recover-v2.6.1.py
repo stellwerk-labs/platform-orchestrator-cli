@@ -30,6 +30,8 @@ WORKFLOW = ".github/workflows/recover-v2.6.1.yaml"
 WORKFLOW_REF = f"{REPOSITORY}/{WORKFLOW}@refs/heads/main"
 REPO_API = "/repos/" + REPOSITORY
 ISSUER = "https://token.actions.githubusercontent.com"
+DETACHED_SIGN_FLAGS = ("--new-bundle-format=false", "--use-signing-config=false")
+OIDC_PROVIDER = ("--oidc-provider", "github-actions")
 SHA = re.compile(r"[0-9a-f]{40}")
 DIGEST = re.compile(r"[0-9a-f]{64}")
 
@@ -289,19 +291,30 @@ def workflow_certificate_flags():
             "--certificate-github-workflow-trigger", "workflow_dispatch"]
 
 
-def sign(dist, payload):
+def sign(dist):
+    import qualify_release as release
+
     _, names = release_asset_names(VERSION)
     test_certificate = ["--certificate-identity", "https://github.com/" + WORKFLOW_REF,
                         "--certificate-oidc-issuer", ISSUER, *workflow_certificate_flags()]
     for name in names:
         artifact = dist / name
-        signature = str(artifact) + ".sig"
-        certificate = str(artifact) + ".pem"
+        signature = artifact.with_name(name + ".sig")
+        certificate = artifact.with_name(name + ".pem")
+        require(not os.path.lexists(signature) and not os.path.lexists(certificate), "signature already exists")
+        release.recheck(dist, artifact)
         print(f"Signing retained asset {name}", flush=True)
-        subprocess.run([sys.executable, str(payload / "scripts/sign-qualified-artifact.py"), "cosign",
-                        SOURCE, TAG, VERSION, str(artifact), signature, certificate], check=True, timeout=120)
-        subprocess.run(["cosign", "verify-blob", "--certificate", certificate, "--signature", signature,
+        # Detached release sidecars use the Rekor v1 lookup supported by existing clients.
+        subprocess.run(["cosign", "sign-blob", "--yes", *OIDC_PROVIDER, *DETACHED_SIGN_FLAGS,
+                        "--output-signature", str(signature), "--output-certificate", str(certificate),
+                        str(artifact)], check=True, timeout=120)
+        subprocess.run(["cosign", "verify-blob", "--certificate", str(certificate), "--signature", str(signature),
                         *test_certificate, str(artifact)], check=True, timeout=60)
+        with tempfile.TemporaryDirectory(prefix="cli-recovery-signature-") as temporary:
+            for path in (signature, certificate):
+                file_record(path)
+                shutil.copyfile(path, Path(temporary) / path.name)
+            release.checked([str(release.ROOT / "scripts/scan-release-content.sh"), temporary, "jayonthenet"])
     manifest = dist / "signed-assets.json"
     metadata["write_new_json"](manifest, metadata["asset_inventory"](dist, VERSION))
     with Path(os.environ["GITHUB_OUTPUT"]).open("a") as output:
@@ -337,7 +350,8 @@ def publish(github, channels, reader, dist, payload, notes):
     require(inventory == metadata["asset_inventory"](dist, VERSION), "signed asset changed before publication")
     # Use the maintained publisher for exact OCI objects, signed subjects and predicates.
     publisher = runpy.run_path(str(SCRIPTS / "publish-qualified-image.py"))
-    report = publisher["main"](dist, promote_aliases=False, verify_flags=workflow_certificate_flags())
+    report = publisher["main"](dist, promote_aliases=False, sign_flags=OIDC_PROVIDER,
+                               verify_flags=workflow_certificate_flags())
     immutable = client_image.IMAGE + "@" + report["index"]
     version = release.checked(["docker", "run", "--rm", "--platform", "linux/amd64", immutable,
                                "--version"], timeout=120).decode()
@@ -383,7 +397,7 @@ def main():
         channels = GitHub(os.environ.pop("GH_PAT"))
         for channel in CHANNELS:
             channel_inputs(channels, channel, dist)
-        sign(dist, payload)
+        sign(dist)
         return
     verify_manifest(dist, os.environ["RETAINED_MANIFEST"])
     channels = GitHub(os.environ.pop("GH_PAT"))
