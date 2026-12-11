@@ -97,25 +97,27 @@ class GitHub:
         raise ValueError("GitHub release inventory limit reached; tag availability is unknown")
 
 
-def expected_asset_names(version):
-    if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+-rc\.[1-9][0-9]*", version):
-        raise ValueError("candidate version must be canonical X.Y.Z-rc.N")
-    names = ["checksums.txt", *EXTRA_FILES]
+def release_asset_names(version):
+    if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:-rc\.[1-9][0-9]*)?", version):
+        raise ValueError("release assets require a canonical stable or candidate version")
+    unsigned = {"checksums.txt", *EXTRA_FILES}
+    signed = {"checksums.txt"}
     for target, extension in PLATFORMS.items():
         archive = f"platform-orchestrator-cli_{version}_{target}.{extension}"
-        names.extend((archive, archive + ".provenance.json", archive + ".spdx.json"))
+        unsigned.update((archive, archive + ".provenance.json", archive + ".spdx.json"))
+        signed.update((archive, archive + ".spdx.json"))
     for arch in IMAGE_ARCHES:
-        names.append(f"octl-image-linux-{arch}.spdx.json")
-    signed = ["checksums.txt"]
-    for target, extension in PLATFORMS.items():
-        archive = f"platform-orchestrator-cli_{version}_{target}.{extension}"
-        signed.extend((archive, archive + ".spdx.json"))
-    signed.extend(f"octl-image-linux-{arch}.spdx.json" for arch in IMAGE_ARCHES)
-    for name in signed:
-        names.extend(name + suffix for suffix in SIDECARS)
-    if len(names) != 47 or len(set(names)) != 47:
-        raise ValueError("candidate asset policy is internally inconsistent")
-    return sorted(names)
+        name = f"octl-image-linux-{arch}.spdx.json"
+        unsigned.add(name)
+        signed.add(name)
+    if len(unsigned) != 21 or len(signed) != 13 or not signed <= unsigned:
+        raise ValueError("CLI asset policy is internally inconsistent")
+    return sorted(unsigned), sorted(signed)
+
+
+def expected_asset_names(version):
+    unsigned, signed = release_asset_names(version)
+    return sorted([*unsigned, *(name + suffix for name in signed for suffix in SIDECARS)])
 
 
 def asset_inventory(dist, version):
@@ -154,7 +156,8 @@ def verify_source(repository, tag, expected_sha, binding, github):
         raise ValueError("public candidate tag moved or does not match the approved annotated tag")
 
 
-def validate_release_record(tag, release, notes, expected_id=None, state="draft", expected_assets=None):
+def validate_release_record(tag, release, notes, expected_id=None, state="draft", expected_assets=None,
+                            *, prerelease=True):
     if not isinstance(release, dict):
         raise ValueError("unexpected GitHub release record")
     if (release.get("tag_name") != tag or type(release.get("id")) is not int or release["id"] <= 0
@@ -162,8 +165,8 @@ def validate_release_record(tag, release, notes, expected_id=None, state="draft"
         raise ValueError("candidate release identity differs from the captured reservation")
     if release.get("name") != tag:
         raise ValueError("candidate release title differs from the exact tag")
-    if type(release.get("prerelease")) is not bool or release["prerelease"] is not True:
-        raise ValueError("candidate release must remain a prerelease")
+    if release.get("prerelease") is not prerelease:
+        raise ValueError("GitHub release prerelease flag changed")
     expected_draft = state == "draft"
     if state not in ("draft", "published") or release.get("draft") is not expected_draft:
         raise ValueError("candidate release is not in the expected publication phase")
@@ -225,8 +228,8 @@ def release_path(release_id):
     return f"/repos/{REPOSITORY}/releases/{release_id}"
 
 
-def validate_empty_draft(tag, release, notes, release_id):
-    validate_release_record(tag, release, notes, expected_id=release_id, state="draft")
+def validate_empty_draft(tag, release, notes, release_id, *, prerelease=True):
+    validate_release_record(tag, release, notes, expected_id=release_id, state="draft", prerelease=prerelease)
     if release["assets"]:
         raise ValueError("candidate release already has assets; refuse to overwrite or retry")
 
@@ -262,16 +265,20 @@ def upload_assets(args, github):
     expected = json.loads(args.local_assets.read_text())
     if expected != asset_inventory(args.dist, args.tag.removeprefix("v")):
         raise ValueError("local candidate assets changed after the pre-reservation snapshot")
-    upload_path = f"/repos/{REPOSITORY}/releases/{captured['releaseID']}/assets"
+    upload_exact_assets(github, captured["releaseID"], args.dist, expected)
+    release = github.request("GET", path)
+    validate_release_record(args.tag, release, notes, captured["releaseID"], "draft", expected)
+    write_new_json(args.assets, expected)
+
+
+def upload_exact_assets(github, release_id, dist, expected):
+    upload_path = release_path(release_id) + "/assets"
     for item in expected:
-        data = (args.dist / item["name"]).read_bytes()
+        data = (dist / item["name"]).read_bytes()
         if len(data) != item["size"] or "sha256:" + hashlib.sha256(data).hexdigest() != item["digest"]:
             raise ValueError("local candidate asset changed after inventory capture")
         github.request("POST", upload_path + "?name=" + quote(item["name"], safe=""),
                        data, upload=True, content_type="application/octet-stream")
-    release = github.request("GET", path)
-    validate_release_record(args.tag, release, notes, captured["releaseID"], "draft", expected)
-    write_new_json(args.assets, expected)
 
 
 def validate_existing(args, github, finalize=False):
@@ -326,7 +333,10 @@ def main():
     publish.add_argument("assets", type=Path)
     args = parser.parse_args()
     if args.command == "snapshot-assets":
-        write_new_json(args.output, asset_inventory(args.dist, args.tag.removeprefix("v")))
+        version = args.tag.removeprefix("v")
+        if not CANDIDATE.fullmatch("v" + version):
+            parser.error("asset snapshot requires a candidate version")
+        write_new_json(args.output, asset_inventory(args.dist, version))
         print("Captured exact local candidate asset hashes and sizes.")
         return
     token = os.environ.get("GH_TOKEN")

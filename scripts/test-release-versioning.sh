@@ -45,13 +45,14 @@ git push -q origin main
 release
 verify_version v2.1.1
 
-git commit --allow-empty -qm 'ci: correct publication wiring [skip release]'
+git commit --allow-empty -qm 'ci: register CLI v2.6.1 recovery [skip release]'
 git push -q origin main
 cp /checkout/.releaserc.json .releaserc.json
 mkdir -p scripts
 cp /checkout/scripts/verify-release-channels.mjs scripts/
 release
 test -z "$(release_version_at_head)"
+test -z "$(git ls-remote --tags origin refs/tags/v2.1.2)"
 echo 'PASS: semantic-release assigns major/minor/patch tags and honors skip, without a release publisher.'
 
 git commit --allow-empty -qm 'feat: exercise the release credential gate'

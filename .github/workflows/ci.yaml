@@ -264,6 +264,7 @@ jobs:
         run: |
           python3 scripts/candidate-release_test.py
           python3 scripts/stable-release-preflight_test.py
+          python3 scripts/recover-v2.6.1_test.py
           python3 scripts/cosign-offline-attestation_test.py
 
       - name: Setup Go
