@@ -69,18 +69,19 @@ def require(condition, message):
         raise ValueError(message)
 
 
-def authority(github):
+def authority(github, *, workflow=WORKFLOW, after_run=ORIGINAL_RUN):
+    workflow_ref = f"{REPOSITORY}/{workflow}@refs/heads/main"
     env = os.environ
     head = env.get("APPROVED_WORKFLOW_SHA", "")
     require(SHA.fullmatch(head) and head == env.get("GITHUB_SHA") == env.get("GITHUB_WORKFLOW_SHA")
             and head != SOURCE and env.get("GITHUB_ACTIONS") == "true"
             and env.get("GITHUB_EVENT_NAME") == "workflow_dispatch"
-            and env.get("GITHUB_REF") == "refs/heads/main" and env.get("GITHUB_WORKFLOW_REF") == WORKFLOW_REF
+            and env.get("GITHUB_REF") == "refs/heads/main" and env.get("GITHUB_WORKFLOW_REF") == workflow_ref
             and env.get("GITHUB_REPOSITORY") == REPOSITORY and env.get("GITHUB_REPOSITORY_ID") == str(REPO_ID)
             and env.get("GITHUB_ACTOR_ID") == "17740199" and env.get("GITHUB_RUN_ATTEMPT") == "1",
             "requires the approved first recovery dispatch on CLI Main")
     run = int(env["GITHUB_RUN_ID"])
-    require(run > ORIGINAL_RUN and subprocess.check_output(
+    require(run > after_run and subprocess.check_output(
         ["git", "-C", str(OPS), "rev-parse", "HEAD"], text=True).strip() == head,
         "recovery checkout does not match the approved workflow commit")
     main = github.request("GET", REPO_API + "/git/ref/heads/main")
@@ -95,13 +96,13 @@ def authority(github):
     require(ordinary["head_sha"] == head and ordinary["event"] == "push" and ordinary["head_branch"] == "main"
             and ordinary["run_attempt"] == 1 and ordinary["status"] == "completed"
             and ordinary["conclusion"] == "success", "normal recovery Main CI must pass before dispatch")
-    result = github.request("GET", REPO_API + f"/actions/workflows/{Path(WORKFLOW).name}/runs"
+    result = github.request("GET", REPO_API + f"/actions/workflows/{Path(workflow).name}/runs"
                             "?branch=main&event=workflow_dispatch&per_page=2")
     rows = result["workflow_runs"]
     require(result["total_count"] == len(rows) == 1, "recovery dispatch is no longer unique")
     row = rows[0]
     require(row["id"] == run and row["run_attempt"] == 1 and row["event"] == "workflow_dispatch"
-            and row["head_branch"] == "main" and row["head_sha"] == head and row["path"] == WORKFLOW
+            and row["head_branch"] == "main" and row["head_sha"] == head and row["path"] == workflow
             and row["actor"]["id"] == 17740199 and row["head_repository"]["id"] == REPO_ID,
             "recovery run metadata does not match the approved producer")
 
@@ -335,7 +336,7 @@ def finalize_draft(github, dist, payload, notes, inventory):
     require(github.request("GET", REPO_API + "/releases/latest")["id"] == DRAFT, "GitHub latest differs")
 
 
-def publish(github, channels, reader, dist, payload, notes):
+def publish(github, channels, reader, dist, payload, notes, *, certificate_identity=None):
     import client_image
     import client_oci
     import qualify_release as release
@@ -351,7 +352,7 @@ def publish(github, channels, reader, dist, payload, notes):
     # Use the maintained publisher for exact OCI objects, signed subjects and predicates.
     publisher = runpy.run_path(str(SCRIPTS / "publish-qualified-image.py"))
     report = publisher["main"](dist, promote_aliases=False, sign_flags=OIDC_PROVIDER,
-                               verify_flags=workflow_certificate_flags())
+                               verify_flags=workflow_certificate_flags(), certificate_identity=certificate_identity)
     immutable = client_image.IMAGE + "@" + report["index"]
     version = release.checked(["docker", "run", "--rm", "--platform", "linux/amd64", immutable,
                                "--version"], timeout=120).decode()
