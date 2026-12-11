@@ -18,11 +18,11 @@ import qualify_release as release
 SLSA_PREDICATE_TYPE = "https://slsa.dev/provenance/v1"
 
 
-def verify_attestation(reference, kind, predicate, producer):
+def verify_attestation(reference, kind, predicate, producer, verify_flags=()):
     output = release.checked([
         "cosign", "verify-attestation", "--type", kind,
         "--certificate-identity", "https://github.com/" + producer["workflowRef"],
-        "--certificate-oidc-issuer", "https://token.actions.githubusercontent.com", reference,
+        "--certificate-oidc-issuer", "https://token.actions.githubusercontent.com", *verify_flags, reference,
     ])
     statements = []
     # Cosign emits JSON objects as a stream (not necessarily one JSON array).
@@ -41,11 +41,11 @@ def verify_attestation(reference, kind, predicate, producer):
     raise ValueError("verified attestation does not bind the qualified predicate and subject")
 
 
-def main():
+def main(dist=None, *, promote_aliases=True, sign_flags=(), verify_flags=()):
     phase = "entrypoint"
     try:
         phase = "source-receipt"
-        dist = Path(sys.argv[1]).resolve()
+        dist = Path(sys.argv[1] if dist is None else dist).resolve()
         if (os.environ.get("GITHUB_ACTIONS") != "true"
                 or os.environ.get("GITHUB_REPOSITORY") != "stellwerk-labs/platform-orchestrator-cli"):
             raise ValueError("only the existing public CLI workflow may publish qualified images")
@@ -78,28 +78,28 @@ def main():
             subjects = [immutable] + [client_image.IMAGE + "@" + value["manifest"] for value in report["payloads"].values()]
             for subject in subjects:
                 phase = "image-signature"
-                release.checked(["cosign", "sign", "--yes", subject])
+                release.checked(["cosign", "sign", "--yes", *sign_flags, subject])
                 phase = "image-signature-verification"
                 release.checked(["cosign", "verify", "--certificate-identity", "https://github.com/" + producer["workflowRef"],
-                                 "--certificate-oidc-issuer", "https://token.actions.githubusercontent.com", subject])
+                                 "--certificate-oidc-issuer", "https://token.actions.githubusercontent.com", *verify_flags, subject])
             phase = "slsa-attestation"
             provenance = json.loads((dist / receipt["image"]["provenance"]).read_text())["predicate"]
             predicate_file = temporary / "producer.json"
             release.write_json(predicate_file, provenance)
-            release.checked(["cosign", "attest", "--yes", "--type", SLSA_PREDICATE_TYPE,
+            release.checked(["cosign", "attest", "--yes", *sign_flags, "--type", SLSA_PREDICATE_TYPE,
                              "--predicate", str(predicate_file), immutable])
             phase = "slsa-attestation-verification"
-            verify_attestation(immutable, SLSA_PREDICATE_TYPE, provenance, producer)
+            verify_attestation(immutable, SLSA_PREDICATE_TYPE, provenance, producer, verify_flags)
             for arch, payload in report["payloads"].items():
                 phase = "spdx-attestation"
                 predicate_file = dist / ("octl-image-linux-" + arch + ".spdx.json")
                 subject = client_image.IMAGE + "@" + payload["manifest"]
-                release.checked(["cosign", "attest", "--yes", "--type", "spdxjson", "--predicate", str(predicate_file), subject])
+                release.checked(["cosign", "attest", "--yes", *sign_flags, "--type", "spdxjson", "--predicate", str(predicate_file), subject])
                 phase = "spdx-attestation-verification"
-                verify_attestation(subject, "spdxjson", json.loads(predicate_file.read_text()), producer)
+                verify_attestation(subject, "spdxjson", json.loads(predicate_file.read_text()), producer, verify_flags)
             # Preserve the pre-existing stable-channel aliases only after the exact
             # immutable version, signatures and predicates have all been verified.
-            if "-" not in tag:
+            if promote_aliases and "-" not in tag:
                 major, minor, _ = tag.split(".")
                 for alias in (major, major + "." + minor, "latest"):
                     phase = "stable-channel-alias"
@@ -107,6 +107,7 @@ def main():
                     actual = json.loads(release.checked(["oras", "manifest", "fetch", "--descriptor", client_image.IMAGE + ":" + alias]))
                     if actual["digest"] != report["index"]:
                         raise ValueError("stable channel alias differs from qualified index")
+            return report
     except Exception as error:
         category = type(error).__name__
         if isinstance(error, release.CheckedToolFailure):

@@ -1,0 +1,204 @@
+name: Recover CLI v2.6.1 empty draft
+
+on:
+  workflow_dispatch:
+    inputs:
+      workflow_sha:
+        description: Exact approved CLI Main workflow commit
+        required: true
+        type: string
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash
+
+concurrency:
+  group: release-${{ github.repository }}
+  cancel-in-progress: false
+
+env:
+  APPROVED_WORKFLOW_SHA: ${{ inputs.workflow_sha }}
+  GOTOOLCHAIN: go1.26.12
+  GOWORK: 'off'
+  GOENV: 'off'
+  GOFLAGS: ''
+  GOEXPERIMENT: ''
+  PYTHONDONTWRITEBYTECODE: '1'
+
+jobs:
+  build:
+    if: github.repository == 'stellwerk-labs/platform-orchestrator-cli' && github.ref == 'refs/heads/main' && github.sha == inputs.workflow_sha && github.run_attempt == 1 && github.actor_id == '17740199'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      artifact: ${{ steps.retain.outputs.artifact-id }}
+      manifest: ${{ steps.seal.outputs.manifest }}
+    steps:
+      - name: Checkout approved recovery workflow
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: recovery
+          persist-credentials: false
+
+      - name: Checkout unchanged v2.6.1 source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: f9cae08fc02888b6f06baa6db4018f785c2be0a0
+          fetch-depth: 0
+          path: payload
+          persist-credentials: false
+
+      - name: Check the one approved dispatch and exact release source
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 recovery/scripts/recover-v2.6.1.py check payload "$RUNNER_TEMP/unsigned"
+
+      - name: Setup Go
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: '1.26.12'
+          cache-dependency-path: payload/go.sum
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@96fe6ef7f33517b61c61be40b68a1882f3264fb8 # v4.0.0
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@37fe631027851001ddb9b187196cc803df7f5f0e # v4.0.0
+        with:
+          version: v0.38.0
+          driver-opts: |
+            image=moby/buildkit@sha256:cec9f139f45e93c5c69c60f8b07cfad9f43f4ef6b6a6cd917527fea5ff2e3dea
+            provenance-add-gha=false
+
+      - name: Install verified release tools
+        working-directory: payload
+        run: |
+          ./scripts/install-release-tools.sh "$RUNNER_TEMP/release-tools"
+          ./scripts/install-oras.sh "$RUNNER_TEMP/release-tools"
+          echo "$RUNNER_TEMP/release-tools" >> "$GITHUB_PATH"
+          echo "$PWD/scripts" >> "$GITHUB_PATH"
+          source scripts/release-tools.sh
+          docker pull "$syft_image"
+
+      - name: Build unsigned archives and qualified OCI bytes
+        uses: goreleaser/goreleaser-action@f06c13b6b1a9625abc9e6e439d9c05a8f2190e94 # v7.2.3
+        with:
+          distribution: goreleaser
+          version: 'v2.18.1'
+          workdir: payload
+          args: release --clean --skip=sign,publish --release-notes=docs/releases/v2.6.1.md
+        env:
+          GORELEASER_CURRENT_TAG: v2.6.1
+          GH_PAT: ''
+
+      - name: Verify and seal all unsigned release bytes
+        id: seal
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 recovery/scripts/recover-v2.6.1.py retain payload "$RUNNER_TEMP/unsigned" >> "$GITHUB_OUTPUT"
+
+      - name: Retain the complete unsigned payload
+        id: retain
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: cli-v2.6.1-unsigned-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/unsigned
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    permissions:
+      actions: read
+      contents: write
+      id-token: write
+      packages: write
+    env:
+      RETAINED_MANIFEST: ${{ needs.build.outputs.manifest }}
+    steps:
+      - name: Checkout approved recovery workflow
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: recovery
+          persist-credentials: false
+
+      - name: Checkout unchanged v2.6.1 source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: f9cae08fc02888b6f06baa6db4018f785c2be0a0
+          fetch-depth: 0
+          path: payload
+          persist-credentials: false
+
+      - name: Download the exact retained build artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.build.outputs.artifact }}
+          path: ${{ runner.temp }}/retained
+          digest-mismatch: error
+
+      - name: Setup Go
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: '1.26.12'
+          cache-dependency-path: payload/go.sum
+
+      - name: Install verified release tools
+        working-directory: payload
+        run: |
+          ./scripts/install-release-tools.sh "$RUNNER_TEMP/release-tools"
+          ./scripts/install-oras.sh "$RUNNER_TEMP/release-tools"
+          echo "$RUNNER_TEMP/release-tools" >> "$GITHUB_PATH"
+
+      - name: Set up the fixed Cosign compiler
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: '1.27.5'
+          cache: false
+
+      - name: Reproduce the scanned Cosign executable
+        run: |
+          recovery/scripts/install-cli-recovery-cosign.sh "$RUNNER_TEMP/cli-recovery-cosign"
+          echo "$RUNNER_TEMP/cli-recovery-cosign" >> "$GITHUB_PATH"
+
+      - name: Verify original upload before signing the retained files
+        id: sign
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_PAT: ${{ secrets.GH_PAT }}
+        run: python3 recovery/scripts/recover-v2.6.1.py sign payload "$RUNNER_TEMP/retained"
+
+      - name: Retain the signed assets and original OCI archive
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: cli-v2.6.1-signed-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/retained
+            !${{ runner.temp }}/retained/qualified-content/image-layout/**
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+
+      - name: Login to GitHub Container Registry
+        uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4.0.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+      - name: Publish retained bytes and complete draft 477851049
+        env:
+          SIGNED_MANIFEST: ${{ steps.sign.outputs.manifest }}
+          GH_TOKEN: ${{ github.token }}
+          GH_PAT: ${{ secrets.GH_PAT }}
+        run: python3 recovery/scripts/recover-v2.6.1.py publish payload "$RUNNER_TEMP/retained"
