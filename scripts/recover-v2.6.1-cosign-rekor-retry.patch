@@ -1,0 +1,19 @@
+diff --git a/pkg/cosign/bundle/sign.go b/pkg/cosign/bundle/sign.go
+--- a/pkg/cosign/bundle/sign.go
++++ b/pkg/cosign/bundle/sign.go
+@@ -123,10 +123,14 @@
+ 			if rekorSvc.MajorAPIVersion == 2 {
+ 				usingRekorV2 = true
+ 			}
++			retries := uint(1)
++			if rekorSvc.MajorAPIVersion == 1 && rekorSvc.URL == "https://rekor.sigstore.dev" {
++				retries = 5
++			}
+ 			rekorOpts := &sign.RekorOptions{
+ 				BaseURL: rekorSvc.URL,
+ 				Timeout: 90 * time.Second,
+-				Retries: 1,
++				Retries: retries,
+ 				Version: rekorSvc.MajorAPIVersion,
+ 			}
+ 			bundleOpts.TransparencyLogs = append(bundleOpts.TransparencyLogs, sign.NewRekor(rekorOpts))
