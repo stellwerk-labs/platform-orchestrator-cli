@@ -1,7 +1,7 @@
 # Pipeline operations
 
-Use these commands with [octl `v2.6.0`](releases/v2.6.0.md), Control Plane
-`v5.0.0`, Data Plane `v5.0.0` and native Runner `v3.4.0`. Job Runners execute
+Use these commands with [octl `v2.6.1`](releases/v2.6.1.md), Control Plane
+`v5.0.1`, Data Plane `v5.0.1` and native Runner `v3.4.1`. Job Runners execute
 their existing deployment path.
 
 ## Read progress and choose a pipeline
